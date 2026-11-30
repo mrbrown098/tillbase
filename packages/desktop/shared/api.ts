@@ -328,6 +328,181 @@ export interface DayCloseReport {
   warnings: string[];
 }
 
+// ---- Catalog: option groups, variants and quotes (contract, Stage 1) -------------------------------------------------
+// These are shapes only. They describe a general catalogue for any kind of business (retail, restaurant, grocery,
+// clothing, wholesale...). Nothing here names a product, a brand or a price. Money is whole minor units everywhere.
+
+/** How an item is sold. `standard`: stock sold as it is. `made_to_order`: prepared per order. `service`: no stock. */
+export type SellType = "standard" | "made_to_order" | "service";
+
+export interface CatalogCategory {
+  id: string;
+  name: string;
+  /** Null for a top-level category. */
+  parentId: string | null;
+  active: boolean;
+  sort: number;
+}
+
+/** One choice inside an option group, e.g. "Large" or "Extra topping". */
+export interface OptionValue {
+  id: string;
+  groupId: string;
+  name: string;
+  /** Added to the unit price when chosen. May be negative (a discount choice) or zero. */
+  priceDeltaMinor: number;
+  sort: number;
+  active: boolean;
+  /** Temporarily out (sold out today) without being archived. */
+  available: boolean;
+}
+
+/** A question asked when selling an item: size, extras, cooking style. */
+export interface OptionGroup {
+  id: string;
+  name: string;
+  /** `single`: pick one value. `multiple`: pick several. */
+  mode: "single" | "multiple";
+  /** At least `minSelect` values must be chosen (a required group has minSelect >= 1). */
+  required: boolean;
+  minSelect: number;
+  /** Null means no upper limit (a `single` group is always limited to 1). */
+  maxSelect: number | null;
+  sort: number;
+  active: boolean;
+  values: OptionValue[];
+}
+
+/** One axis value of a variant, e.g. { axis: "Size", value: "S" }. */
+export interface VariantAxisValue {
+  axis: string;
+  value: string;
+}
+
+/** One sellable combination of an item (every axis chosen). The axis combination is unique within the item. */
+export interface Variant {
+  id: string;
+  productId: string;
+  name: string;
+  sku: string | null;
+  barcode: string | null;
+  /** The price of this variant before options, discounts and tax. */
+  priceMinor: number;
+  costMinor: number;
+  axes: VariantAxisValue[];
+  sort: number;
+  active: boolean;
+  available: boolean;
+}
+
+/** A reusable starting point for new items: sell type, attributes, the option groups and axes to begin with. */
+export interface ItemTemplate {
+  id: string;
+  name: string;
+  sellType: SellType;
+  /** Axis names for variants, e.g. ["Size", "Colour"]. Empty for an item without variants. */
+  axes: string[];
+  optionGroupIds: string[];
+  attributes: Record<string, string>;
+}
+
+/** What one chosen option looks like in a request. */
+export interface QuoteSelection {
+  groupId: string;
+  valueId: string;
+  /** How many of this value (default 1). Only more than 1 for `multiple` groups. */
+  qty?: number;
+}
+
+export type QuoteDiscount = { kind: "amount"; amountMinor: number } | { kind: "percent"; basisPoints: number };
+
+/** What the till asks to be priced. The caller never sends a price: the core works it out from the catalogue. */
+export interface QuoteInput {
+  productId: string;
+  /** Required when the item has variants, and must be null when it has none. */
+  variantId: string | null;
+  /** Units sold. May be fractional for items sold by weight or length. */
+  qty: number;
+  selections: QuoteSelection[];
+  discount?: QuoteDiscount | null;
+}
+
+/** One line of the price explanation, in the order the price is built. */
+export interface QuoteBreakdownLine {
+  kind: "base" | "variant" | "option" | "discount" | "tax";
+  label: string;
+  /** Per unit for `base`, `variant` and `option`; for the whole line for `discount` and `tax`. */
+  amountMinor: number;
+}
+
+/** The server's price for a line. Stages: base or variant price, options, discount, tax, rounding. */
+export interface Quote {
+  productId: string;
+  variantId: string | null;
+  qty: number;
+  /** Price of one unit before options: the item's price, or the variant's price. */
+  unitBaseMinor: number;
+  /** Sum of the chosen options' price changes for one unit. */
+  optionsPerUnitMinor: number;
+  /** `unitBaseMinor` + `optionsPerUnitMinor`. */
+  unitPriceMinor: number;
+  /** `round(qty * unitPriceMinor)`, before discount and tax. */
+  grossMinor: number;
+  discountMinor: number;
+  /** `grossMinor` - `discountMinor`. Tax is worked out on this. */
+  netMinor: number;
+  taxRateBp: number;
+  taxMinor: number;
+  /** `netMinor` + `taxMinor`. */
+  totalMinor: number;
+  breakdown: QuoteBreakdownLine[];
+}
+
+/**
+ * Stable codes for catalogue and pricing failures. The message of a thrown Error starts with the code and a colon
+ * ("PRICE_MISMATCH: ..."), because only the message crosses from the main process to the page; use `errorCodeOf`.
+ */
+export const QUOTE_ERROR_CODES = [
+  "PRODUCT_NOT_FOUND",
+  "PRODUCT_INACTIVE",
+  "NOT_SELLABLE",
+  "INVALID_QTY",
+  "VARIANT_REQUIRED",
+  "VARIANT_NOT_ALLOWED",
+  "VARIANT_NOT_FOUND",
+  "VARIANT_INACTIVE",
+  "VARIANT_UNAVAILABLE",
+  "OPTION_GROUP_NOT_ALLOWED",
+  "OPTION_NOT_FOUND",
+  "OPTION_INACTIVE",
+  "OPTION_UNAVAILABLE",
+  "OPTION_REQUIRED",
+  "OPTION_MIN",
+  "OPTION_MAX",
+  "OPTION_DUPLICATE",
+  "OPTION_QTY",
+  "INVALID_DISCOUNT",
+  "DISCOUNT_TOO_LARGE",
+  "NEGATIVE_PRICE",
+  "PRICE_MISMATCH",
+  "PRICE_OVERRIDE_NOT_ALLOWED",
+] as const;
+export type QuoteErrorCode = (typeof QUOTE_ERROR_CODES)[number];
+
+/** A problem found while pricing, with where it was found (the group or value that caused it, when there is one). */
+export interface QuoteIssue {
+  code: QuoteErrorCode;
+  message: string;
+  groupId?: string;
+  valueId?: string;
+}
+
+/** The code at the start of an error message ("PRICE_MISMATCH: ..."), or null for any other error. */
+export function errorCodeOf(message: string): QuoteErrorCode | null {
+  const m = /^([A-Z][A-Z_]+):/.exec(message);
+  return m && (QUOTE_ERROR_CODES as readonly string[]).includes(m[1]!) ? (m[1] as QuoteErrorCode) : null;
+}
+
 /**
  * Everything the user interface may ask the app to do. The main process
  * implements it over @tillbase/core and checks the signed-in user's
