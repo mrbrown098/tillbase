@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { dates, openDatabase } from "@tillbase/core";
 import { createHandlers } from "../electron/handlers";
-import type { TillbaseApi } from "../shared/api";
+import type { BulkPriceInput, TillbaseApi } from "../shared/api";
 
 let api: TillbaseApi;
 let clock: number;
@@ -470,5 +470,88 @@ describe("day-close report", () => {
     await expect(api.dayCloseReport(today)).rejects.toThrow(/permission/);
     await api.logout();
     await expect(api.dayCloseReport(today)).rejects.toThrow(/sign in/);
+  });
+});
+
+describe("catalogue management", () => {
+  it("lets a manager manage the catalogue, lets a cashier only read it, and audits every change", async () => {
+    await ready();
+    const ownerId = (await api.loginUsers()).find((u) => u.name === "Boss")!.id;
+    const ownerPin = "1111";
+    const mgr = await makeStaff("Mo", "manager");
+    const cashier = await makeStaff("Cy", "cashier");
+    const tee = await api.createProduct({ name: "Item A", priceMinor: 10_000, taxRateBp: 0, trackStock: false });
+    await api.logout();
+    await api.login(mgr.id, mgr.pin);
+
+    const cat = await api.saveCatalogCategory({ name: "Group A" });
+    const sub = await api.saveCatalogCategory({ name: "Group B", parentId: cat.id });
+    const group = await api.saveOptionGroup({ name: "Size", mode: "single", required: true, values: [{ name: "Small" }, { name: "Large", priceDeltaMinor: 200 }] });
+    await api.setItemOptionGroups(tee.id, [group.id]);
+    await api.setCategoryOptionGroups(sub.id, [group.id]);
+    await api.saveItemCatalog(tee.id, { sellType: "made_to_order", attributes: { Material: "Cotton" } });
+    const v = await api.saveVariant({ productId: tee.id, axes: [{ axis: "Size", value: "S" }], priceMinor: 11_000 });
+    await api.setVariantActive(v.id, false);
+    await api.setVariantActive(v.id, true);
+    const tpl = await api.saveItemTemplate({ name: "Template A", axes: ["Size"], optionGroupIds: [group.id] });
+    await api.setItemTemplateActive(tpl.id, false);
+    await api.setOptionGroupActive(group.id, false);
+    await api.setOptionGroupActive(group.id, true);
+    await api.setCatalogCategoryActive(sub.id, false);
+    const dup = await api.duplicateItem(tee.id, { name: "Item A copy" });
+    await api.archiveItem(dup.productId);
+    await api.restoreItem(dup.productId);
+    const edit: BulkPriceInput = { productIds: [tee.id], change: { mode: "percent", basisPoints: 1_000 } };
+    const pre = await api.previewBulkPrice(edit);
+    expect(await api.applyBulkPrice(edit)).toEqual(pre);
+    const grid = [{ axes: [{ axis: "Size", value: "S" }], priceMinor: 12_000 }, { axes: [{ axis: "Size", value: "M" }], priceMinor: 13_000 }];
+    const gpre = await api.previewPriceGrid(tee.id, grid);
+    expect(await api.applyPriceGrid(tee.id, grid)).toEqual(gpre);
+
+    const item = await api.getItemCatalog(tee.id);
+    expect(item).toMatchObject({ sellType: "made_to_order", hasVariants: true, attributes: { Material: "Cotton" } });
+    expect(item.optionGroups.map((g) => g.name)).toEqual(["Size"]);
+    expect(item.variants.map((x) => [x.name, x.priceMinor])).toEqual([["M", 13_000], ["S", 12_000]]);
+
+    // a cashier can read what the till needs but cannot change anything
+    await api.logout();
+    await api.login(cashier.id, cashier.pin);
+    expect((await api.getItemCatalog(tee.id)).variants).toHaveLength(2);
+    expect((await api.listOptionGroups()).map((g) => g.name)).toEqual(["Size"]);
+    expect(await api.listCatalogCategories()).toHaveLength(1);
+    expect(await api.listVariants(tee.id)).toHaveLength(2);
+    expect(await api.listItemTemplates()).toHaveLength(0);
+    const denied: (() => Promise<unknown>)[] = [
+      () => api.saveCatalogCategory({ name: "X" }), () => api.setCatalogCategoryActive(cat.id, false), () => api.saveOptionGroup({ name: "X", mode: "single" }),
+      () => api.setOptionGroupActive(group.id, false), () => api.setItemOptionGroups(tee.id, []), () => api.setCategoryOptionGroups(cat.id, []),
+      () => api.saveItemCatalog(tee.id, { available: false }), () => api.archiveItem(tee.id), () => api.restoreItem(tee.id), () => api.duplicateItem(tee.id),
+      () => api.saveVariant({ productId: tee.id, axes: [{ axis: "Size", value: "L" }], priceMinor: 1 }), () => api.setVariantActive(v.id, false),
+      () => api.saveItemTemplate({ name: "X" }), () => api.setItemTemplateActive(tpl.id, true), () => api.previewBulkPrice(edit), () => api.applyBulkPrice(edit),
+      () => api.previewPriceGrid(tee.id, grid), () => api.applyPriceGrid(tee.id, grid),
+    ];
+    for (const call of denied) await expect(call()).rejects.toThrow(/permission/);
+    await api.logout();
+    await expect(api.getItemCatalog(tee.id)).rejects.toThrow(/sign in/);
+
+    await api.login(ownerId, ownerPin);
+    const log = await api.listAudit({ limit: 500 });
+    const kinds = log.map((e) => e.action);
+    for (const k of ["catalog.category", "catalog.option_group", "catalog.item_options", "catalog.item", "catalog.variant", "catalog.template", "catalog.bulk_price", "catalog.price_grid"]) expect(kinds, k).toContain(k);
+    expect(log.filter((e) => e.action.startsWith("catalog.")).every((e) => e.userName === "Mo")).toBe(true);
+    expect(log.find((e) => e.action === "catalog.bulk_price")!.detail).toMatchObject({ changed: 1, prices: [{ kind: "variant", from: 11_000, to: 12_100 }] });
+    expect(log.find((e) => e.action === "catalog.price_grid")!.detail).toMatchObject({ created: 1, updated: 1 });
+    expect(log.filter((e) => e.action === "catalog.variant").map((e) => e.summary).join(" ")).toMatch(/Archived variant S|Restored variant S/);
+  });
+
+  it("writes no audit entry for a change that fails, and changes nothing", async () => {
+    await ready();
+    const p = await api.createProduct({ name: "Item A", priceMinor: 100, taxRateBp: 0, trackStock: false });
+    const before = (await api.listAudit({ limit: 500 })).length;
+    await expect(api.saveVariant({ productId: p.id, axes: [], priceMinor: 1 })).rejects.toThrow(/at least one/);
+    await expect(api.applyBulkPrice({ productIds: [p.id], change: { mode: "amount", deltaMinor: -500 } })).rejects.toThrow(/below zero/);
+    await expect(api.saveOptionGroup({ name: "Bad", mode: "multiple", required: true, minSelect: 5, maxSelect: 2 })).rejects.toThrow();
+    expect((await api.listAudit({ limit: 500 })).length).toBe(before);
+    expect((await api.listProducts()).find((x) => x.id === p.id)!.priceMinor).toBe(100);
+    expect(await api.listOptionGroups(true)).toHaveLength(0);
   });
 });

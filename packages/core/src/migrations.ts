@@ -646,6 +646,108 @@ export const migrations: Migration[] = [
       BEGIN SELECT RAISE(ABORT, 'The audit trail cannot be changed.'); END;
     `,
   },
+  {
+    version: 13,
+    sql: `
+      -- The catalogue grows from "one product, one price" to a general catalogue: nested categories, how an item
+      -- is sold, option groups (size, extras), variants (every axis combination with its own price) and templates.
+      -- Existing rows keep working unchanged: new columns have defaults that mean "as before".
+
+      ALTER TABLE categories ADD COLUMN parent_id TEXT REFERENCES categories(id);
+      ALTER TABLE categories ADD COLUMN active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1));
+      ALTER TABLE categories ADD COLUMN sort INTEGER NOT NULL DEFAULT 0;
+      CREATE INDEX idx_categories_parent ON categories(parent_id);
+
+      ALTER TABLE products ADD COLUMN sell_type TEXT NOT NULL DEFAULT 'standard'
+        CHECK (sell_type IN ('standard', 'made_to_order', 'service'));
+      ALTER TABLE products ADD COLUMN has_variants INTEGER NOT NULL DEFAULT 0 CHECK (has_variants IN (0, 1));
+      -- Temporarily not sellable (sold out today) without being archived (archived = active 0).
+      ALTER TABLE products ADD COLUMN available INTEGER NOT NULL DEFAULT 1 CHECK (available IN (0, 1));
+      ALTER TABLE products ADD COLUMN attributes_json TEXT NOT NULL DEFAULT '{}';
+
+      CREATE TABLE option_groups (
+        id         TEXT PRIMARY KEY,
+        name       TEXT NOT NULL CHECK (length(trim(name)) > 0),
+        mode       TEXT NOT NULL CHECK (mode IN ('single', 'multiple')),
+        required   INTEGER NOT NULL DEFAULT 0 CHECK (required IN (0, 1)),
+        min_select INTEGER NOT NULL DEFAULT 0 CHECK (min_select >= 0),
+        max_select INTEGER CHECK (max_select IS NULL OR max_select >= 1),
+        sort       INTEGER NOT NULL DEFAULT 0,
+        active     INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        CHECK (max_select IS NULL OR max_select >= min_select),
+        CHECK (mode = 'multiple' OR max_select = 1),
+        CHECK (required = 0 OR min_select >= 1)
+      );
+      CREATE UNIQUE INDEX idx_option_groups_name ON option_groups(lower(name));
+
+      CREATE TABLE option_values (
+        id                TEXT PRIMARY KEY,
+        group_id          TEXT NOT NULL REFERENCES option_groups(id),
+        name              TEXT NOT NULL CHECK (length(trim(name)) > 0),
+        price_delta_minor INTEGER NOT NULL DEFAULT 0,
+        sort              INTEGER NOT NULL DEFAULT 0,
+        active            INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+        available         INTEGER NOT NULL DEFAULT 1 CHECK (available IN (0, 1)),
+        created_at        TEXT NOT NULL,
+        updated_at        TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX idx_option_values_name ON option_values(group_id, lower(name));
+
+      -- Which option groups an item asks, and which a whole category asks (an item inherits its category's groups).
+      CREATE TABLE item_option_groups (
+        product_id TEXT NOT NULL REFERENCES products(id),
+        group_id   TEXT NOT NULL REFERENCES option_groups(id),
+        sort       INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (product_id, group_id)
+      );
+      CREATE INDEX idx_item_option_groups_group ON item_option_groups(group_id);
+      CREATE TABLE category_option_groups (
+        category_id TEXT NOT NULL REFERENCES categories(id),
+        group_id    TEXT NOT NULL REFERENCES option_groups(id),
+        sort        INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (category_id, group_id)
+      );
+      CREATE INDEX idx_category_option_groups_group ON category_option_groups(group_id);
+
+      -- One row per sellable combination. axis_key is the combination in a fixed form (axes sorted by name, lower
+      -- case), so the same combination cannot be added twice however it is typed.
+      CREATE TABLE variants (
+        id          TEXT PRIMARY KEY,
+        product_id  TEXT NOT NULL REFERENCES products(id),
+        name        TEXT NOT NULL CHECK (length(trim(name)) > 0),
+        sku         TEXT,
+        barcode     TEXT,
+        price_minor INTEGER NOT NULL CHECK (price_minor >= 0),
+        cost_minor  INTEGER NOT NULL DEFAULT 0 CHECK (cost_minor >= 0),
+        axis_key    TEXT NOT NULL,
+        axes_json   TEXT NOT NULL,
+        sort        INTEGER NOT NULL DEFAULT 0,
+        active      INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+        available   INTEGER NOT NULL DEFAULT 1 CHECK (available IN (0, 1)),
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX idx_variants_axes ON variants(product_id, axis_key);
+      CREATE UNIQUE INDEX idx_variants_sku ON variants(sku) WHERE sku IS NOT NULL;
+      CREATE UNIQUE INDEX idx_variants_barcode ON variants(barcode) WHERE barcode IS NOT NULL;
+      CREATE INDEX idx_variants_product ON variants(product_id, sort);
+
+      CREATE TABLE item_templates (
+        id                    TEXT PRIMARY KEY,
+        name                  TEXT NOT NULL CHECK (length(trim(name)) > 0),
+        sell_type             TEXT NOT NULL DEFAULT 'standard' CHECK (sell_type IN ('standard', 'made_to_order', 'service')),
+        axes_json             TEXT NOT NULL DEFAULT '[]',
+        option_group_ids_json TEXT NOT NULL DEFAULT '[]',
+        attributes_json       TEXT NOT NULL DEFAULT '{}',
+        active                INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+        created_at            TEXT NOT NULL,
+        updated_at            TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX idx_item_templates_name ON item_templates(lower(name));
+    `,
+  },
 ];
 
 /** Apply any migrations that have not run yet. Safe to call on every start. */

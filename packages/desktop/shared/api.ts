@@ -1,3 +1,14 @@
+import type {
+  BulkPriceInput,
+  CategoryInput,
+  GridRowInput,
+  ItemFieldsPatch,
+  ItemTemplateInput,
+  OptionGroupInput,
+  PriceEditResult,
+  PriceGridResult,
+  VariantInput,
+} from "@tillbase/core";
 import type { AdView } from "../electron/ads.js";
 import type { UpdateInfo } from "../electron/updates.js";
 import type {
@@ -202,7 +213,15 @@ export type AuditAction =
   | "settings.update"
   | "backup.restore"
   | "login.failed"
-  | "shift.close";
+  | "shift.close"
+  | "catalog.category"
+  | "catalog.option_group"
+  | "catalog.item_options"
+  | "catalog.item"
+  | "catalog.variant"
+  | "catalog.template"
+  | "catalog.bulk_price"
+  | "catalog.price_grid";
 
 export interface AuditEntry {
   /** Rises with every entry; entries are never changed or removed. */
@@ -490,6 +509,27 @@ export const QUOTE_ERROR_CODES = [
 export type QuoteErrorCode = (typeof QUOTE_ERROR_CODES)[number];
 
 /** A problem found while pricing, with where it was found (the group or value that caused it, when there is one). */
+export type {
+  BulkPriceInput, CategoryInput, GridResultRow, GridRowInput, ItemFieldsPatch, ItemTemplateInput, OptionGroupInput, OptionValueInput,
+  PriceChange, PriceEditResult, PriceEditRow, PriceGridResult, VariantInput,
+} from "@tillbase/core";
+
+/** An item as the catalogue screens see it: how it is sold, the option groups that apply, and its variants. */
+export interface ItemCatalog {
+  productId: string;
+  name: string;
+  sellType: SellType;
+  hasVariants: boolean;
+  available: boolean;
+  /** False when archived. */
+  active: boolean;
+  attributes: Record<string, string>;
+  /** The groups that apply: the item's own, then its category's (and those above it). */
+  optionGroups: OptionGroup[];
+  /** Active variants only; use `listVariants(id, true)` to include archived ones. */
+  variants: Variant[];
+}
+
 export interface QuoteIssue {
   code: QuoteErrorCode;
   message: string;
@@ -548,6 +588,36 @@ export interface TillbaseApi {
   listAudit(query?: AuditQuery): Promise<AuditEntry[]>;
   /** Everything for one business day, computed in the core. Profit is null unless the user has `finance.view`. Needs `reports.view`. */
   dayCloseReport(date: string): Promise<DayCloseReport>;
+
+  // ---- Catalogue: categories, option groups, variants, templates, price tools ----
+  // Reading needs a signed-in user (the till needs variants and options to sell). Every change needs `products.manage`
+  // and is written to the audit trail.
+  listCatalogCategories(includeInactive?: boolean): Promise<CatalogCategory[]>;
+  saveCatalogCategory(input: CategoryInput): Promise<CatalogCategory>;
+  setCatalogCategoryActive(id: string, active: boolean): Promise<CatalogCategory>;
+  listOptionGroups(includeInactive?: boolean): Promise<OptionGroup[]>;
+  saveOptionGroup(input: OptionGroupInput): Promise<OptionGroup>;
+  setOptionGroupActive(id: string, active: boolean): Promise<OptionGroup>;
+  /** Replace the groups an item asks directly. Returns the groups that now apply to it. */
+  setItemOptionGroups(productId: string, groupIds: string[]): Promise<OptionGroup[]>;
+  setCategoryOptionGroups(categoryId: string, groupIds: string[]): Promise<void>;
+  getItemCatalog(productId: string): Promise<ItemCatalog>;
+  saveItemCatalog(productId: string, patch: ItemFieldsPatch): Promise<ItemCatalog>;
+  archiveItem(productId: string): Promise<ItemCatalog>;
+  restoreItem(productId: string): Promise<ItemCatalog>;
+  duplicateItem(productId: string, opts?: { name?: string; withVariants?: boolean; withOptions?: boolean }): Promise<{ productId: string; variants: number }>;
+  listVariants(productId: string, includeInactive?: boolean): Promise<Variant[]>;
+  saveVariant(input: VariantInput): Promise<Variant>;
+  setVariantActive(id: string, active: boolean): Promise<Variant>;
+  listItemTemplates(includeInactive?: boolean): Promise<ItemTemplate[]>;
+  saveItemTemplate(input: ItemTemplateInput): Promise<ItemTemplate>;
+  setItemTemplateActive(id: string, active: boolean): Promise<ItemTemplate>;
+  /** What a bulk price change would do. Saves nothing. */
+  previewBulkPrice(input: BulkPriceInput): Promise<PriceEditResult>;
+  /** Does exactly what `previewBulkPrice` showed for the same input, all or nothing. */
+  applyBulkPrice(input: BulkPriceInput): Promise<PriceEditResult>;
+  previewPriceGrid(productId: string, rows: GridRowInput[]): Promise<PriceGridResult>;
+  applyPriceGrid(productId: string, rows: GridRowInput[]): Promise<PriceGridResult>;
 
   // Shifts and cash
   openShift(openingCashMinor: number): Promise<SessionInfo>;
@@ -751,6 +821,9 @@ export const channels: (keyof TillbaseApi)[] = [
   "recentSales",
   "receiptText",
   "voidSale","refundSale","refundableSale","recentRefunds","listAudit","dayCloseReport",
+  "listCatalogCategories","saveCatalogCategory","setCatalogCategoryActive","listOptionGroups","saveOptionGroup","setOptionGroupActive",
+  "setItemOptionGroups","setCategoryOptionGroups","getItemCatalog","saveItemCatalog","archiveItem","restoreItem","duplicateItem","listVariants",
+  "saveVariant","setVariantActive","listItemTemplates","saveItemTemplate","setItemTemplateActive","previewBulkPrice","applyBulkPrice","previewPriceGrid","applyPriceGrid",
   "openShift",
   "shiftSummary",
   "cashMovement",
