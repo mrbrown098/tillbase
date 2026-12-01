@@ -3,6 +3,7 @@ export type Role = "owner" | "manager" | "cashier";
 export type Permission =
   | "sell"
   | "discount"
+  | "price.override"
   | "void"
   | "refund"
   | "cash.movement"
@@ -30,6 +31,7 @@ const cashier: Permission[] = ["sell", "customers.use", "khata.use"];
 const manager: Permission[] = [
   ...cashier,
   "discount",
+  "price.override",
   "void",
   "refund",
   "cash.movement",

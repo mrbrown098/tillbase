@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { dates, openDatabase } from "@tillbase/core";
 import { createHandlers } from "../electron/handlers";
-import type { BulkPriceInput, TillbaseApi } from "../shared/api";
+import { errorCodeOf, type BulkPriceInput, type TillbaseApi } from "../shared/api";
 
 let api: TillbaseApi;
 let clock: number;
@@ -94,8 +94,12 @@ describe("permissions", () => {
       api.checkout({ lines: [{ productId: p.id, qty: 1, discountMinor: 100 }], payments: pay }),
     ).rejects.toThrow(/permission/);
     await expect(
-      api.checkout({ lines: [{ productId: p.id, qty: 1, unitPriceMinor: 1 }], payments: pay }),
+      api.checkout({ lines: [{ productId: p.id, qty: 1, priceOverride: { unitPriceMinor: 1, reason: "test" } }], payments: pay }),
     ).rejects.toThrow(/permission/);
+    // sending a wrong price as if the screen showed it is not an override: it is a mismatch, for anyone
+    await expect(
+      api.checkout({ lines: [{ productId: p.id, qty: 1, unitPriceMinor: 1 }], payments: pay }),
+    ).rejects.toThrow(/^PRICE_MISMATCH/);
     const ok = await api.checkout({ lines: [{ productId: p.id, qty: 1 }], payments: pay });
     expect(ok.sale.cashier).toBe("Ali");
     expect(ok.sale.userId).toBe(c.id);
@@ -553,5 +557,64 @@ describe("catalogue management", () => {
     expect((await api.listAudit({ limit: 500 })).length).toBe(before);
     expect((await api.listProducts()).find((x) => x.id === p.id)!.priceMinor).toBe(100);
     expect(await api.listOptionGroups(true)).toHaveLength(0);
+  });
+});
+
+describe("prices are worked out by the server", () => {
+  it("returns PRICE_MISMATCH for a stale screen price and saves nothing", async () => {
+    await ready();
+    const p = await api.createProduct({ name: "Item A", priceMinor: 10_000, taxRateBp: 0, trackStock: false });
+    const pay = [{ method: "cash" as const, amountMinor: 20_000 }];
+    expect((await api.checkout({ lines: [{ productId: p.id, qty: 1, unitPriceMinor: 10_000 }], payments: pay })).sale.totalMinor).toBe(10_000);
+    await api.updateProduct(p.id, { priceMinor: 12_000 });
+    const before = (await api.recentSales()).length;
+    const err = await api.checkout({ lines: [{ productId: p.id, qty: 1, unitPriceMinor: 10_000 }], payments: pay }).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(errorCodeOf((err as Error).message)).toBe("PRICE_MISMATCH");
+    expect((await api.recentSales()).length).toBe(before);
+  });
+
+  it("needs price.override and a reason to sell at a different price, audits it once, and ignores flags from the page", async () => {
+    await ready();
+    const ownerId = (await api.loginUsers()).find((u) => u.name === "Boss")!.id;
+    const p = await api.createProduct({ name: "Item A", priceMinor: 10_000, taxRateBp: 0, trackStock: false });
+    const mgr = await makeStaff("Mo", "manager");
+    const cashier = await makeStaff("Cy", "cashier");
+    const pay = [{ method: "cash" as const, amountMinor: 20_000 }];
+    const line = (reason: string) => ({ productId: p.id, qty: 1, priceOverride: { unitPriceMinor: 8_000, reason } });
+
+    await api.logout();
+    await api.login(cashier.id, cashier.pin);
+    await expect(api.checkout({ lines: [line("asked nicely")], payments: pay })).rejects.toThrow(/permission/);
+    // a cashier cannot switch the checks off by sending the app's own flags
+    await expect(api.checkout({ lines: [line("asked nicely")], payments: pay, trustedPrices: true, allowPriceOverride: true } as never)).rejects.toThrow(/permission/);
+
+    await api.logout();
+    await api.login(mgr.id, mgr.pin);
+    await expect(api.checkout({ lines: [line("")], payments: pay, trustedPrices: true } as never)).rejects.toThrow(/Say why/);
+    const sale = (await api.checkout({ lines: [line("customer complaint")], payments: pay, requestId: "override-req-0001" })).sale;
+    expect(sale).toMatchObject({ totalMinor: 8_000 });
+    const again = (await api.checkout({ lines: [line("customer complaint")], payments: pay, requestId: "override-req-0001" })).sale;
+    expect(again.id).toBe(sale.id);
+
+    await api.logout();
+    await api.login(ownerId, "1111");
+    const log = (await api.listAudit({ limit: 100 })).filter((e) => e.action === "price.override");
+    expect(log).toHaveLength(1);
+    expect(log[0]).toMatchObject({ userName: "Mo", entityId: sale.id });
+    expect(log[0]!.detail).toMatchObject({ lines: [{ name: "Item A", quotedUnitMinor: 10_000, soldUnitMinor: 8_000, reason: "customer complaint" }] });
+  });
+
+  it("sells variants and options through the API and keeps them on the sale", async () => {
+    await ready();
+    const p = await api.createProduct({ name: "Item A", priceMinor: 10_000, taxRateBp: 0, trackStock: false });
+    const v = await api.saveVariant({ productId: p.id, axes: [{ axis: "Size", value: "S" }], priceMinor: 11_000 });
+    const g = await api.saveOptionGroup({ name: "Extras", mode: "multiple", values: [{ name: "Extra A", priceDeltaMinor: 500 }] });
+    await api.setItemOptionGroups(p.id, [g.id]);
+    const pay = [{ method: "cash" as const, amountMinor: 30_000 }];
+    await expect(api.checkout({ lines: [{ productId: p.id, qty: 1 }], payments: pay })).rejects.toThrow(/^VARIANT_REQUIRED/);
+    const r = await api.checkout({ lines: [{ productId: p.id, qty: 2, variantId: v.id, options: [{ groupId: g.id, valueId: g.values[0]!.id }] }], payments: pay });
+    expect(r.sale.items[0]).toMatchObject({ name: "Item A (S) + Extra A", unitPriceMinor: 11_500, totalMinor: 23_000, variantName: "S" });
+    expect(r.sale.totalMinor).toBe(23_000);
   });
 });

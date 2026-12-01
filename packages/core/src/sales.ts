@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { loadQuoteContext } from "./pricing/context.js";
+import { QuoteError, quote } from "./pricing/quote.js";
 import type { Db } from "./db.js";
 import type { CustomerSummary } from "./customers.js";
 import { allocateDiscount } from "./discount.js";
@@ -15,10 +17,41 @@ export type SalePaymentMethod = PaymentMethod | "bank_transfer";
 export interface CartLine {
   productId: string;
   qty: number;
-  /** Override the catalogue price (minor units). */
+  /**
+   * The price of one unit that the screen showed (minor units). Tillbase works the price out itself; if it is not
+   * the same, the sale is refused with PRICE_MISMATCH so a stale screen can never sell at an old price.
+   * This is a check, not a way to change the price: for that use `priceOverride`.
+   */
   unitPriceMinor?: number;
+  /** Sell this line at a different price on purpose. Needs the price.override permission, and a reason. */
+  priceOverride?: { unitPriceMinor: number; reason: string };
   /** Discount on this line (minor units). */
   discountMinor?: number;
+  /** Which variant, for an item that has variants. */
+  variantId?: string | null;
+  /** The options chosen (size, extras...). */
+  options?: { groupId: string; valueId: string; qty?: number }[];
+}
+
+/** One chosen option as it was when the sale was made. */
+export interface SaleItemOption {
+  groupId: string;
+  group: string;
+  valueId: string;
+  name: string;
+  priceDeltaMinor: number;
+  qty: number;
+}
+
+/** How a line's price was built, kept with the line. */
+export interface SalePricing {
+  unitBaseMinor: number;
+  optionsPerUnitMinor: number;
+  /** What Tillbase worked out for one unit. */
+  quotedUnitPriceMinor: number;
+  /** What one unit was sold at (differs from the quote only for an override). */
+  soldUnitPriceMinor: number;
+  override: { reason: string | null; trusted: boolean } | null;
 }
 
 export interface PaymentInput {
@@ -53,6 +86,13 @@ export interface CheckoutInput {
    * that sale and saves nothing, so a double click or a repeated request cannot sell twice.
    */
   requestId?: string;
+  /**
+   * Allow lines to carry a `priceOverride`. Set by the app only for a user who has the price.override permission.
+   * Without it, an override is refused with PRICE_OVERRIDE_NOT_ALLOWED.
+   */
+  allowPriceOverride?: boolean;
+  /** For Tillbase's own code (an order being paid, a delivery charge): overrides need no reason. Never from a screen. */
+  trustedPrices?: boolean;
 }
 
 export interface SaleItem {
@@ -67,6 +107,11 @@ export interface SaleItem {
   totalMinor: number;
   /** What the ingredients or goods sold on this line cost at the time of sale. */
   cogsMinor: number;
+  variantId: string | null;
+  variantName: string | null;
+  options: SaleItemOption[];
+  /** Null for sales made before prices were worked out on the server. */
+  pricing: SalePricing | null;
 }
 
 export interface Payment {
@@ -193,11 +238,28 @@ export class SaleService {
         if (p.active !== 1) throw new Error(`Product is inactive: ${p.name}`);
         if (p.kind !== "product") throw new Error(`${p.name} is an ingredient and cannot be sold`);
 
-        const unit = line.unitPriceMinor ?? p.price_minor;
-        const lineDiscount = line.discountMinor ?? 0;
-        if (!Number.isInteger(unit) || unit < 0) {
-          throw new Error("Unit price must be a non-negative integer");
+        // The price is worked out here from the catalogue: base or variant price, then the chosen options.
+        const q = quote(loadQuoteContext(this.db, p.id)!, { variantId: line.variantId ?? null, qty: line.qty, selections: line.options ?? [], discount: null });
+        if (line.unitPriceMinor !== undefined && line.unitPriceMinor !== q.unitPriceMinor) {
+          throw new QuoteError([{ code: "PRICE_MISMATCH", message: `The price of ${p.name} is not what the screen showed. Refresh the item and try again` }]);
         }
+        let unit = q.unitPriceMinor;
+        let override: { reason: string | null; trusted: boolean } | null = null;
+        if (line.priceOverride) {
+          if (!input.allowPriceOverride && !input.trustedPrices) {
+            throw new QuoteError([{ code: "PRICE_OVERRIDE_NOT_ALLOWED", message: `Changing the price of ${p.name} needs permission` }]);
+          }
+          const o = line.priceOverride.unitPriceMinor;
+          if (!Number.isInteger(o) || o < 0) throw new Error("Unit price must be a non-negative integer");
+          const reason = (line.priceOverride.reason ?? "").trim();
+          if (!input.trustedPrices && !reason) throw new Error(`Say why the price of ${p.name} is being changed`);
+          if (reason.length > 200) throw new Error("The reason for a price change must be at most 200 characters");
+          if (o !== q.unitPriceMinor) {
+            unit = o;
+            override = { reason: reason || null, trusted: input.trustedPrices === true };
+          }
+        }
+        const lineDiscount = line.discountMinor ?? 0;
         if (!Number.isInteger(lineDiscount) || lineDiscount < 0) {
           throw new Error("Discount must be a non-negative integer");
         }
@@ -242,7 +304,19 @@ export class SaleService {
         }
         const cogs = uses.reduce((sum, u) => sum + Math.round(u.qty * u.avgCost), 0);
 
-        return { p, qty: line.qty, unit, gross, lineDiscount, lineTax: 0, total: 0, uses, cogs };
+        const variant = line.variantId ? loadQuoteContext(this.db, p.id)!.variants.find((v) => v.id === line.variantId) ?? null : null;
+        const chosen: SaleItemOption[] = [];
+        const ctx = loadQuoteContext(this.db, p.id)!;
+        for (const g of ctx.groups) {
+          for (const sel of line.options ?? []) {
+            if (sel.groupId !== g.id) continue;
+            const v = g.values.find((x) => x.id === sel.valueId)!;
+            chosen.push({ groupId: g.id, group: g.name, valueId: v.id, name: v.name, priceDeltaMinor: v.priceDeltaMinor, qty: sel.qty ?? 1 });
+          }
+        }
+        const label = `${p.name}${variant ? ` (${variant.name})` : ""}${chosen.length > 0 ? ` + ${chosen.map((c) => (c.qty > 1 ? `${c.name} x ${c.qty}` : c.name)).join(", ")}` : ""}`;
+        const pricing: SalePricing = { unitBaseMinor: q.unitBaseMinor, optionsPerUnitMinor: q.optionsPerUnitMinor, quotedUnitPriceMinor: q.unitPriceMinor, soldUnitPriceMinor: unit, override };
+        return { p, qty: line.qty, unit, gross, lineDiscount, lineTax: 0, total: 0, uses, cogs, variant, chosen, label, pricing };
       });
 
       // Customer, points and wallet. The points discount comes off the food lines only, shared out in
@@ -376,8 +450,8 @@ export class SaleService {
 
       const insItem = this.db.prepare(
         `INSERT INTO sale_items (id, sale_id, product_id, name, qty, unit_price_minor,
-           discount_minor, tax_rate_bp, tax_minor, total_minor, cogs_minor)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           discount_minor, tax_rate_bp, tax_minor, total_minor, cogs_minor, variant_id, variant_name, options_json, pricing_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       const insMove = this.db.prepare(
         `INSERT INTO stock_movements
@@ -390,7 +464,7 @@ export class SaleService {
           itemId,
           saleId,
           x.p.id,
-          x.p.name,
+          x.label,
           x.qty,
           x.unit,
           x.lineDiscount,
@@ -398,6 +472,10 @@ export class SaleService {
           x.lineTax,
           x.total,
           x.cogs,
+          x.variant?.id ?? null,
+          x.variant?.name ?? null,
+          JSON.stringify(x.chosen),
+          JSON.stringify(x.pricing),
         );
         for (const u of x.uses) {
           if (u.track) {
@@ -494,6 +572,10 @@ export class SaleService {
         taxMinor: r.tax_minor as number,
         totalMinor: r.total_minor as number,
         cogsMinor: (r.cogs_minor as number | undefined) ?? 0,
+        variantId: (r.variant_id as string | null | undefined) ?? null,
+        variantName: (r.variant_name as string | null | undefined) ?? null,
+        options: parseJson<SaleItemOption[]>(r.options_json as string | undefined, []),
+        pricing: parseJson<SalePricing | null>(r.pricing_json as string | null | undefined, null),
       }),
     );
     const payments = (
@@ -577,5 +659,14 @@ export class SaleService {
     const s = this.get(id);
     if (!s) throw new Error(`Sale not found: ${id}`);
     return s;
+  }
+}
+
+function parseJson<T>(text: string | null | undefined, fallback: T): T {
+  if (!text) return fallback;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return fallback;
   }
 }

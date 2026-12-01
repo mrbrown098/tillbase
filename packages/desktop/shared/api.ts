@@ -214,6 +214,7 @@ export type AuditAction =
   | "backup.restore"
   | "login.failed"
   | "shift.close"
+  | "price.override"
   | "catalog.category"
   | "catalog.option_group"
   | "catalog.item_options"
@@ -639,7 +640,14 @@ export interface TillbaseApi {
   openOrders(): Promise<Order[]>;
   createOrder(input: Omit<OrderInput, "userId">): Promise<Order>;
   updateOrder(id: string, patch: Partial<Omit<OrderInput, "userId">>): Promise<Order>;
-  addOrderItem(orderId: string, input: { productId: string; qty: number; modifierIds?: string[]; note?: string | null }): Promise<Order>;
+  addOrderItem(
+    orderId: string,
+    input: {
+      productId: string; qty: number; modifierIds?: string[]; note?: string | null;
+      variantId?: string | null;
+      options?: { groupId: string; valueId: string; qty?: number }[];
+    },
+  ): Promise<Order>;
   setOrderItemQty(itemId: string, qty: number): Promise<Order>;
   removeOrderItem(itemId: string): Promise<Order>;
   sendToKitchen(orderId: string): Promise<KitchenTicket>;
