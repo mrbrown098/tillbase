@@ -326,6 +326,13 @@ export function createHandlers(
     if (text.length > maxCsvChars) throw new Error("That file is too big to import at once (over 5 MB). Please split it into smaller files.");
     return text;
   };
+  /** The catalogue file has a row per variant, so it is allowed to be bigger: 12 MB is about 45,000 items (see scripts/bench-catalog.mjs). */
+  const maxCatalogCsvChars = 12_000_000;
+  const catalogText = (text: unknown): string => {
+    if (typeof text !== "string") throw new Error("Choose a CSV file first");
+    if (text.length > maxCatalogCsvChars) throw new Error("That file is too big to import at once (over 12 MB). Please split it into smaller files.");
+    return text;
+  };
   let previewedCatalog: string | null = null;
   const catalogFingerprint = (text: string, o: CatalogCsvChoices) =>
     createHash("sha256").update(JSON.stringify(["catalog", text, o.updateExisting ?? true, o.skipBadRows === true])).digest("hex");
@@ -778,14 +785,14 @@ export function createHandlers(
     },
     async previewCatalogCsv(text, options = {}) {
       authorize("products.manage");
-      const body = csvText(text);
+      const body = catalogText(text);
       const result = catalogCsv.importCsv(body, { dryRun: true, updateExisting: options.updateExisting ?? true, onError: options.skipBadRows ? "skip" : "abort" });
       previewedCatalog = catalogFingerprint(body, options);
       return result;
     },
     async importCatalogCsv(text, options = {}, fileName) {
       const user = authorize("products.manage");
-      const body = csvText(text);
+      const body = catalogText(text);
       if (previewedCatalog !== catalogFingerprint(body, options)) {
         throw new Error("Please look over the preview of this file before importing it");
       }

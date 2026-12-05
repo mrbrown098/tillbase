@@ -89,6 +89,11 @@ describe("catalogue CSV v2 through the API", () => {
     expect((await api.listAudit({ limit: 100 })).some((e) => e.action === "catalog.import")).toBe(false);
   });
 
+  it("refuses a file over 12 MB and anything that is not text", async () => {
+    await expect(api.previewCatalogCsv("x".repeat(12_000_001))).rejects.toThrow(/too big/);
+    await expect(api.previewCatalogCsv(5 as never)).rejects.toThrow(/Choose a CSV file/);
+  });
+
   it("exports a file that imports back as no change", async () => {
     await api.previewCatalogCsv(FILE);
     await api.importCatalogCsv(FILE);

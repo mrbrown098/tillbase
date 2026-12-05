@@ -54,4 +54,4 @@ Permissions: all of this needs `products.manage`. Each import and each undo is o
 
 * Stock quantities, recipes, option groups and option values are not in this file.
 * A variant shares the item's stock; its cost is stored but reports use the item's cost.
-* Files over 5 MB are refused; split them.
+* Files over 12 MB (about 45,000 items with variants) are refused; split them. See `scripts/bench-catalog.mjs` for timings.
