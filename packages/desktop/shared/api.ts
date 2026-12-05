@@ -2,6 +2,8 @@ import type {
   BulkPriceInput,
   CatalogCsvResult,
   PosCatalog,
+  PosVariant,
+  ItemLookup,
   CatalogImportBatch,
   CatalogUndoResult,
   CategoryInput,
@@ -75,6 +77,13 @@ import type {
 } from "@tillbase/core";
 
 export type ProductWithStock = Product & { stock: number };
+
+/** An item and, when a code or search found a particular variant, that variant (null otherwise: ask which one). */
+export interface ItemMatch {
+  product: ProductWithStock;
+  variant: PosVariant | null;
+  matchedOn: ItemLookup["matchedOn"];
+}
 
 export interface CheckoutResult {
   sale: Sale;
@@ -592,6 +601,10 @@ export interface TillbaseApi {
   listProducts(): Promise<ProductWithStock[]>;
   searchProducts(query: string): Promise<ProductWithStock[]>;
   findByBarcode(barcode: string): Promise<ProductWithStock | null>;
+  /** Scan or type a barcode or SKU: finds items and variants alike. Null when nothing sold here has that code. */
+  lookupCode(code: string): Promise<ItemMatch | null>;
+  /** Search by words over item and variant names, SKUs and barcodes. A variant comes back as its own row. */
+  searchItems(query: string): Promise<ItemMatch[]>;
   /**
    * The server's price for one line, exactly as checkout will work it out (permission "sell"). The till shows this
    * and never adds prices up itself. Errors start with a QuoteErrorCode ("OPTION_REQUIRED: ...").
@@ -861,6 +874,8 @@ export const channels: (keyof TillbaseApi)[] = [
   "listProducts",
   "searchProducts",
   "findByBarcode",
+  "lookupCode",
+  "searchItems",
   "quoteItem",
   "posCatalog",
   "checkout",

@@ -4,6 +4,8 @@ import {
   ItemCatalogService,
   CatalogCsvService,
   loadPosCatalog,
+  lookupCode,
+  searchItems,
   quoteLine,
   OptionService,
   PriceToolsService,
@@ -61,6 +63,7 @@ import {
 } from "@tillbase/core";
 import type {
   CheckoutResult,
+  ItemMatch,
   ProductCsvFile,
   ProductCsvOptions,
   CatalogCsvChoices,
@@ -254,6 +257,14 @@ export function createHandlers(
     if (!p) throw new Error("Product not found");
     return { ...p, stock: inventory.stockOf(id) };
   };
+  const match = (m: ReturnType<typeof lookupCode> & object): ItemMatch => {
+    const v = m.variantId ? (db.prepare("SELECT id, name, sku, barcode, price_minor, available FROM variants WHERE id = ?").get(m.variantId) as { id: string; name: string; sku: string | null; barcode: string | null; price_minor: number; available: number }) : null;
+    return {
+      product: one(m.productId),
+      variant: v ? { id: v.id, name: v.name, sku: v.sku, barcode: v.barcode, priceMinor: v.price_minor, available: v.available === 1 } : null,
+      matchedOn: m.matchedOn,
+    };
+  };
   const receipt = (sale: Sale): string => {
     const s = settings.get();
     return formatReceipt(sale, {
@@ -399,12 +410,26 @@ export function createHandlers(
     },
     async searchProducts(query) {
       authorize("sell");
-      return query.trim() ? withStock(products.search(query)) : withStock(products.list({ kind: "product" }));
+      if (!query.trim()) return withStock(products.list({ kind: "product" }));
+      // Items found through a variant's name, SKU or barcode count too.
+      const ids = [...new Set(searchItems(db, query, 200).map((m) => m.productId))].slice(0, 50);
+      const found = ids.map((id) => products.get(id)).filter((p): p is NonNullable<typeof p> => !!p);
+      return withStock(found);
     },
     async findByBarcode(barcode) {
       authorize("sell");
-      const p = products.findByBarcode(barcode);
-      return p ? one(p.id) : null;
+      // A variant's code finds its item, so older callers do not miss it.
+      const found = lookupCode(db, barcode);
+      return found ? one(found.productId) : null;
+    },
+    async lookupCode(code) {
+      authorize("sell");
+      const found = lookupCode(db, code);
+      return found ? match(found) : null;
+    },
+    async searchItems(query) {
+      authorize("sell");
+      return searchItems(db, query).map(match);
     },
     async quoteItem(input) {
       authorize("sell");
