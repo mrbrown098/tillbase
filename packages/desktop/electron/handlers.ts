@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   CategoryService,
   ItemCatalogService,
+  CatalogCsvService,
   OptionService,
   PriceToolsService,
   TemplateService,
@@ -60,6 +61,7 @@ import type {
   CheckoutResult,
   ProductCsvFile,
   ProductCsvOptions,
+  CatalogCsvChoices,
   ProductCsvReport,
   ProductWithStock,
   SessionInfo,
@@ -127,6 +129,7 @@ export function createHandlers(
   const itemsCat = new ItemCatalogService(db);
   const templatesCat = new TemplateService(db);
   const priceTools = new PriceToolsService(db);
+  const catalogCsv = new CatalogCsvService(db);
   const itemCatalog = (productId: string) => {
     const f = itemsCat.get(productId);
     if (!f) throw new Error("Item not found");
@@ -323,6 +326,9 @@ export function createHandlers(
     if (text.length > maxCsvChars) throw new Error("That file is too big to import at once (over 5 MB). Please split it into smaller files.");
     return text;
   };
+  let previewedCatalog: string | null = null;
+  const catalogFingerprint = (text: string, o: CatalogCsvChoices) =>
+    createHash("sha256").update(JSON.stringify(["catalog", text, o.updateExisting ?? true, o.skipBadRows === true])).digest("hex");
   const csvReport = (r: ImportResult): ProductCsvReport => ({
     dryRun: r.dryRun,
     created: r.created,
@@ -758,6 +764,63 @@ export function createHandlers(
         const r = priceTools.applyGrid(productId, rows);
         const { rows: listed, more } = capped(r.rows.filter((x) => x.action !== "unchanged").map((x) => ({ name: x.name, action: x.action, from: x.fromPriceMinor, to: x.toPriceMinor })));
         note(user, { action: "catalog.price_grid", entity: "product", entityId: productId, summary: `Price grid for ${nameOfItem(productId)}: ${r.created} added, ${r.updated} changed`, detail: { created: r.created, updated: r.updated, unchanged: r.unchanged, variants: listed, notListed: more } });
+        return r;
+      })();
+    },
+
+    async catalogCsvTemplate() {
+      authorize("products.manage");
+      return catalogCsv.templateCsv({ bom: true });
+    },
+    async exportCatalogCsv() {
+      authorize("products.manage");
+      return catalogCsv.exportCsv({ bom: true });
+    },
+    async previewCatalogCsv(text, options = {}) {
+      authorize("products.manage");
+      const body = csvText(text);
+      const result = catalogCsv.importCsv(body, { dryRun: true, updateExisting: options.updateExisting ?? true, onError: options.skipBadRows ? "skip" : "abort" });
+      previewedCatalog = catalogFingerprint(body, options);
+      return result;
+    },
+    async importCatalogCsv(text, options = {}, fileName) {
+      const user = authorize("products.manage");
+      const body = csvText(text);
+      if (previewedCatalog !== catalogFingerprint(body, options)) {
+        throw new Error("Please look over the preview of this file before importing it");
+      }
+      previewedCatalog = null; // one preview, one import
+      if (!hooks.backup) throw new Error("Backups are not available here, so the import was not started");
+      let backupName: string;
+      try {
+        backupName = await hooks.backup();
+      } catch (e) {
+        throw new Error(`The import was not started because the backup before it failed${e instanceof Error && e.message ? `: ${e.message}` : ""}`);
+      }
+      return db.transaction(() => {
+        const r = catalogCsv.importCsv(body, {
+          updateExisting: options.updateExisting ?? true, onError: options.skipBadRows ? "skip" : "abort",
+          fileName: typeof fileName === "string" ? fileName.replace(/[^\w.\- ]+/g, "_") : undefined, backupName: String(backupName), user: { id: user.id, name: user.name },
+        });
+        if (r.batchId) {
+          note(user, {
+            action: "catalog.import", entity: "menu_import_batch", entityId: r.batchId,
+            summary: `Imported a catalogue file: ${r.itemsCreated} item${r.itemsCreated === 1 ? "" : "s"} and ${r.variantsCreated} variant${r.variantsCreated === 1 ? "" : "s"} added, ${r.itemsUpdated + r.variantsUpdated} changed`,
+            detail: { file: fileName ?? null, rows: r.rowsTotal, itemsCreated: r.itemsCreated, itemsUpdated: r.itemsUpdated, variantsCreated: r.variantsCreated, variantsUpdated: r.variantsUpdated, categoriesCreated: r.categoriesCreated, skipped: r.skipped, failed: r.failed, backup: String(backupName) },
+          });
+        }
+        return r;
+      })();
+    },
+    async lastCatalogImport() {
+      authorize("products.manage");
+      return catalogCsv.lastBatch() ?? null;
+    },
+    async undoCatalogImport() {
+      const user = authorize("products.manage");
+      return db.transaction(() => {
+        const r = catalogCsv.undoLast();
+        note(user, { action: "catalog.import_undo", entity: "menu_import_batch", entityId: r.batchId, summary: `Undid the last catalogue import: ${r.removed} removed, ${r.restored} put back`, detail: { ...r } });
         return r;
       })();
     },
