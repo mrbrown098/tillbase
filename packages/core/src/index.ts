@@ -66,6 +66,7 @@ export type {
   PayslipLineInput, PayrollPreviewLine,
 } from "./labour.js";
 export * as dates from "./dates.js";
+export * from "./catalog/index.js";
 export { DayCloseService } from "./day-close.js";
 export type { DayCloseReport as CoreDayCloseReport, DayCloseShift as CoreDayCloseShift } from "./day-close.js";
 export { FinanceService } from "./finance.js";

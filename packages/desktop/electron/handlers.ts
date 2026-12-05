@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto";
 import {
+  CategoryService,
+  ItemCatalogService,
+  OptionService,
+  PriceToolsService,
+  TemplateService,
+  VariantService,
   BackupManager,
   AccountingExportService,
   ExpenseService,
@@ -115,6 +121,19 @@ export function createHandlers(
   } = {},
 ): TillbaseApi {
   const products = new ProductService(db);
+  const categoriesCat = new CategoryService(db);
+  const optionsCat = new OptionService(db);
+  const variantsCat = new VariantService(db);
+  const itemsCat = new ItemCatalogService(db);
+  const templatesCat = new TemplateService(db);
+  const priceTools = new PriceToolsService(db);
+  const itemCatalog = (productId: string) => {
+    const f = itemsCat.get(productId);
+    if (!f) throw new Error("Item not found");
+    return { ...f, optionGroups: optionsCat.effectiveGroups(productId), variants: variantsCat.list(productId) };
+  };
+  const nameOfItem = (id: string) => itemsCat.get(id)?.name ?? "an item";
+  const capped = <T,>(rows: T[], n = 200) => ({ rows: rows.slice(0, n), more: Math.max(0, rows.length - n) });
   const inventory = new InventoryService(db);
   const sales = new SaleService(db, receiptPrefix);
   const reports = new ReportService(db);
@@ -547,6 +566,178 @@ export function createHandlers(
       })();
       return one(created.id);
     },
+    // ---- Catalogue ------------------------------------------------------
+    async listCatalogCategories(includeInactive) {
+      authorize();
+      return categoriesCat.list(includeInactive === true);
+    },
+    async saveCatalogCategory(input) {
+      const user = authorize("products.manage");
+      return db.transaction(() => {
+        const before = input.id ? categoriesCat.get(input.id) : undefined;
+        const c = categoriesCat.save(input);
+        note(user, { action: "catalog.category", entity: "category", entityId: c.id, summary: `${before ? "Changed" : "Added"} category ${c.name}`, detail: { before: before ?? null, after: c } });
+        return c;
+      })();
+    },
+    async setCatalogCategoryActive(id, active) {
+      const user = authorize("products.manage");
+      return db.transaction(() => {
+        const c = categoriesCat.setActive(id, active);
+        note(user, { action: "catalog.category", entity: "category", entityId: id, summary: `${active ? "Restored" : "Archived"} category ${c.name}`, detail: { active } });
+        return c;
+      })();
+    },
+    async listOptionGroups(includeInactive) {
+      authorize();
+      return optionsCat.list(includeInactive === true);
+    },
+    async saveOptionGroup(input) {
+      const user = authorize("products.manage");
+      return db.transaction(() => {
+        const before = input.id ? optionsCat.get(input.id) : undefined;
+        const g = optionsCat.save(input);
+        note(user, { action: "catalog.option_group", entity: "option_group", entityId: g.id, summary: `${before ? "Changed" : "Added"} option group ${g.name}`, detail: { before: before ?? null, after: g } });
+        return g;
+      })();
+    },
+    async setOptionGroupActive(id, active) {
+      const user = authorize("products.manage");
+      return db.transaction(() => {
+        const g = optionsCat.setActive(id, active);
+        note(user, { action: "catalog.option_group", entity: "option_group", entityId: id, summary: `${active ? "Restored" : "Archived"} option group ${g.name}`, detail: { active } });
+        return g;
+      })();
+    },
+    async setItemOptionGroups(productId, groupIds) {
+      const user = authorize("products.manage");
+      return db.transaction(() => {
+        const before = optionsCat.directGroupIds(productId);
+        optionsCat.setItemGroups(productId, groupIds);
+        note(user, { action: "catalog.item_options", entity: "product", entityId: productId, summary: `Changed the option groups of ${nameOfItem(productId)}`, detail: { before, after: groupIds } });
+        return optionsCat.effectiveGroups(productId);
+      })();
+    },
+    async setCategoryOptionGroups(categoryId, groupIds) {
+      const user = authorize("products.manage");
+      db.transaction(() => {
+        const before = optionsCat.categoryGroupIds(categoryId);
+        optionsCat.setCategoryGroups(categoryId, groupIds);
+        note(user, { action: "catalog.item_options", entity: "category", entityId: categoryId, summary: `Changed the option groups of category ${categoriesCat.get(categoryId)?.name ?? ""}`, detail: { before, after: groupIds } });
+      })();
+    },
+    async getItemCatalog(productId) {
+      authorize();
+      return itemCatalog(productId);
+    },
+    async saveItemCatalog(productId, patch) {
+      const user = authorize("products.manage");
+      return db.transaction(() => {
+        const before = itemsCat.get(productId);
+        itemsCat.setFields(productId, patch);
+        const after = itemsCat.get(productId)!;
+        note(user, { action: "catalog.item", entity: "product", entityId: productId, summary: `Changed how ${after.name} is sold`, detail: { sellType: { from: before?.sellType, to: after.sellType }, available: { from: before?.available, to: after.available }, attributes: { from: before?.attributes, to: after.attributes } } });
+        return itemCatalog(productId);
+      })();
+    },
+    async archiveItem(productId) {
+      const user = authorize("products.manage");
+      return db.transaction(() => {
+        const f = itemsCat.archive(productId);
+        note(user, { action: "catalog.item", entity: "product", entityId: productId, summary: `Archived ${f.name}`, detail: { active: false } });
+        return itemCatalog(productId);
+      })();
+    },
+    async restoreItem(productId) {
+      const user = authorize("products.manage");
+      return db.transaction(() => {
+        const f = itemsCat.restore(productId);
+        note(user, { action: "catalog.item", entity: "product", entityId: productId, summary: `Restored ${f.name}`, detail: { active: true } });
+        return itemCatalog(productId);
+      })();
+    },
+    async duplicateItem(productId, opts) {
+      const user = authorize("products.manage");
+      return db.transaction(() => {
+        const r = itemsCat.duplicate(productId, opts);
+        note(user, { action: "catalog.item", entity: "product", entityId: r.productId, summary: `Copied ${nameOfItem(productId)} as ${nameOfItem(r.productId)}`, detail: { copiedFrom: productId, variants: r.variants } });
+        return r;
+      })();
+    },
+    async listVariants(productId, includeInactive) {
+      authorize();
+      return variantsCat.list(productId, includeInactive === true);
+    },
+    async saveVariant(input) {
+      const user = authorize("products.manage");
+      return db.transaction(() => {
+        const before = input.id ? variantsCat.get(input.id) : undefined;
+        const v = variantsCat.save(input);
+        note(user, {
+          action: "catalog.variant", entity: "variant", entityId: v.id,
+          summary: `${before ? "Changed" : "Added"} variant ${v.name} of ${nameOfItem(v.productId)}${before && before.priceMinor !== v.priceMinor ? `: price ${moneyText(before.priceMinor)} to ${moneyText(v.priceMinor)}` : ""}`,
+          detail: { productId: v.productId, before: before ?? null, after: v },
+        });
+        return v;
+      })();
+    },
+    async setVariantActive(id, active) {
+      const user = authorize("products.manage");
+      return db.transaction(() => {
+        const v = variantsCat.setActive(id, active);
+        note(user, { action: "catalog.variant", entity: "variant", entityId: id, summary: `${active ? "Restored" : "Archived"} variant ${v.name} of ${nameOfItem(v.productId)}`, detail: { active } });
+        return v;
+      })();
+    },
+    async listItemTemplates(includeInactive) {
+      authorize();
+      return templatesCat.list(includeInactive === true);
+    },
+    async saveItemTemplate(input) {
+      const user = authorize("products.manage");
+      return db.transaction(() => {
+        const before = input.id ? templatesCat.get(input.id) : undefined;
+        const t = templatesCat.save(input);
+        note(user, { action: "catalog.template", entity: "item_template", entityId: t.id, summary: `${before ? "Changed" : "Added"} item template ${t.name}`, detail: { before: before ?? null, after: t } });
+        return t;
+      })();
+    },
+    async setItemTemplateActive(id, active) {
+      const user = authorize("products.manage");
+      return db.transaction(() => {
+        const t = templatesCat.setActive(id, active);
+        note(user, { action: "catalog.template", entity: "item_template", entityId: id, summary: `${active ? "Restored" : "Archived"} item template ${t.name}`, detail: { active } });
+        return t;
+      })();
+    },
+    async previewBulkPrice(input) {
+      authorize("products.manage");
+      return priceTools.previewBulk(input);
+    },
+    async applyBulkPrice(input) {
+      const user = authorize("products.manage");
+      return db.transaction(() => {
+        const r = priceTools.applyBulk(input);
+        const changed = r.rows.filter((x) => x.changed);
+        const { rows, more } = capped(changed.map((x) => ({ kind: x.kind, id: x.id, name: x.name, from: x.fromMinor, to: x.toMinor })));
+        note(user, { action: "catalog.bulk_price", entity: "product", entityId: null, summary: `Changed ${changed.length} price${changed.length === 1 ? "" : "s"} in one go`, detail: { change: input.change, roundTo: input.roundTo ?? 1, changed: changed.length, prices: rows, notListed: more } });
+        return r;
+      })();
+    },
+    async previewPriceGrid(productId, rows) {
+      authorize("products.manage");
+      return priceTools.previewGrid(productId, rows);
+    },
+    async applyPriceGrid(productId, rows) {
+      const user = authorize("products.manage");
+      return db.transaction(() => {
+        const r = priceTools.applyGrid(productId, rows);
+        const { rows: listed, more } = capped(r.rows.filter((x) => x.action !== "unchanged").map((x) => ({ name: x.name, action: x.action, from: x.fromPriceMinor, to: x.toPriceMinor })));
+        note(user, { action: "catalog.price_grid", entity: "product", entityId: productId, summary: `Price grid for ${nameOfItem(productId)}: ${r.created} added, ${r.updated} changed`, detail: { created: r.created, updated: r.updated, unchanged: r.unchanged, variants: listed, notListed: more } });
+        return r;
+      })();
+    },
+
     async updateProduct(id, patch) {
       const user = authorize("products.manage");
       db.transaction(() => {
