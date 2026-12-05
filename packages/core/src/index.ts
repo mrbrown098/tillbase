@@ -136,3 +136,8 @@ export type {
   ProfileDefinition,
   Country,
 } from "./business.js";
+export {
+  quote, quoteIssues, QuoteError, QUOTE_ERROR_CODES,
+  type Quote, type QuoteBreakdownLine, type QuoteContext, type QuoteErrorCode, type QuoteIssue, type QuoteItem, type QuoteOptionGroup,
+  type QuoteOptionValue, type QuoteRequest, type QuoteVariant,
+} from "./pricing/quote.js";

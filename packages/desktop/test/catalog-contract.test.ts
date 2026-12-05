@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { QUOTE_ERROR_CODES as CORE_CODES } from "@tillbase/core";
 import { QUOTE_ERROR_CODES, errorCodeOf } from "../shared/api";
 
 describe("catalogue contract", () => {
@@ -8,6 +9,10 @@ describe("catalogue contract", () => {
     expect(errorCodeOf("Not enough stock for Item A")).toBeNull();
     expect(errorCodeOf("NOT_A_REAL_CODE: x")).toBeNull();
     expect(errorCodeOf("Something PRICE_MISMATCH: later")).toBeNull();
+  });
+
+  it("lists exactly the codes the core can throw", () => {
+    expect([...QUOTE_ERROR_CODES]).toEqual([...CORE_CODES]);
   });
 
   it("has no duplicate codes", () => {
