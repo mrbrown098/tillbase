@@ -1,5 +1,8 @@
 import type {
   BulkPriceInput,
+  CatalogCsvResult,
+  CatalogImportBatch,
+  CatalogUndoResult,
   CategoryInput,
   GridRowInput,
   ItemFieldsPatch,
@@ -222,7 +225,9 @@ export type AuditAction =
   | "catalog.variant"
   | "catalog.template"
   | "catalog.bulk_price"
-  | "catalog.price_grid";
+  | "catalog.price_grid"
+  | "catalog.import"
+  | "catalog.import_undo";
 
 export interface AuditEntry {
   /** Rises with every entry; entries are never changed or removed. */
@@ -513,7 +518,16 @@ export type QuoteErrorCode = (typeof QUOTE_ERROR_CODES)[number];
 export type {
   BulkPriceInput, CategoryInput, GridResultRow, GridRowInput, ItemFieldsPatch, ItemTemplateInput, OptionGroupInput, OptionValueInput,
   PriceChange, PriceEditResult, PriceEditRow, PriceGridResult, VariantInput,
+  CatalogCsvAction, CatalogCsvIssue, CatalogCsvResult, CatalogCsvRow, CatalogImportBatch, CatalogUndoResult,
 } from "@tillbase/core";
+
+/** The choices on the catalogue import screen. */
+export interface CatalogCsvChoices {
+  /** Change items and variants that already exist. Default true. */
+  updateExisting?: boolean;
+  /** Save the good rows and skip the bad ones. Default false: one bad row means nothing is saved. */
+  skipBadRows?: boolean;
+}
 
 /** An item as the catalogue screens see it: how it is sold, the option groups that apply, and its variants. */
 export interface ItemCatalog {
@@ -619,6 +633,18 @@ export interface TillbaseApi {
   applyBulkPrice(input: BulkPriceInput): Promise<PriceEditResult>;
   previewPriceGrid(productId: string, rows: GridRowInput[]): Promise<PriceGridResult>;
   applyPriceGrid(productId: string, rows: GridRowInput[]): Promise<PriceGridResult>;
+
+  // Catalogue CSV v2 (products.manage): one row per variant. See docs/catalog-csv.md.
+  catalogCsvTemplate(): Promise<string>;
+  exportCatalogCsv(): Promise<string>;
+  /** What importing this file would do. Saves nothing. An import is only allowed for a file and choices that were previewed. */
+  previewCatalogCsv(text: string, options?: CatalogCsvChoices): Promise<CatalogCsvResult>;
+  /** Takes a backup first, then imports in one transaction. If the backup fails nothing is imported. */
+  importCatalogCsv(text: string, options?: CatalogCsvChoices, fileName?: string): Promise<CatalogCsvResult>;
+  /** The last import that can still be undone, or null. */
+  lastCatalogImport(): Promise<CatalogImportBatch | null>;
+  /** Puts the catalogue back as it was before the last import, or refuses and changes nothing. */
+  undoCatalogImport(): Promise<CatalogUndoResult>;
 
   // Shifts and cash
   openShift(openingCashMinor: number): Promise<SessionInfo>;
@@ -831,7 +857,7 @@ export const channels: (keyof TillbaseApi)[] = [
   "voidSale","refundSale","refundableSale","recentRefunds","listAudit","dayCloseReport",
   "listCatalogCategories","saveCatalogCategory","setCatalogCategoryActive","listOptionGroups","saveOptionGroup","setOptionGroupActive",
   "setItemOptionGroups","setCategoryOptionGroups","getItemCatalog","saveItemCatalog","archiveItem","restoreItem","duplicateItem","listVariants",
-  "saveVariant","setVariantActive","listItemTemplates","saveItemTemplate","setItemTemplateActive","previewBulkPrice","applyBulkPrice","previewPriceGrid","applyPriceGrid",
+  "saveVariant","setVariantActive","listItemTemplates","saveItemTemplate","setItemTemplateActive","previewBulkPrice","applyBulkPrice","previewPriceGrid","applyPriceGrid","catalogCsvTemplate","exportCatalogCsv","previewCatalogCsv","importCatalogCsv","lastCatalogImport","undoCatalogImport",
   "openShift",
   "shiftSummary",
   "cashMovement",

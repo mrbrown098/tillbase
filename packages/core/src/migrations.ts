@@ -766,6 +766,38 @@ export const migrations: Migration[] = [
       ALTER TABLE order_items ADD COLUMN pricing_json TEXT;
     `,
   },
+  {
+    version: 15,
+    sql: `
+      -- One row per catalogue CSV import that saved something, so the last one can be undone. The changes table
+      -- holds, for every category, item and variant the import created or changed, what it looked like before and
+      -- right after (after_json is how undo notices that someone edited the row since).
+      CREATE TABLE menu_import_batches (
+        id          TEXT PRIMARY KEY,
+        created_at  TEXT NOT NULL,
+        user_id     TEXT,
+        user_name   TEXT,
+        file_name   TEXT,
+        rows_total  INTEGER NOT NULL DEFAULT 0,
+        created     INTEGER NOT NULL DEFAULT 0,
+        updated     INTEGER NOT NULL DEFAULT 0,
+        skipped     INTEGER NOT NULL DEFAULT 0,
+        backup_name TEXT,
+        undone_at   TEXT
+      );
+      CREATE INDEX idx_menu_import_batches_at ON menu_import_batches(created_at);
+      CREATE TABLE menu_import_changes (
+        batch_id    TEXT NOT NULL REFERENCES menu_import_batches(id),
+        seq         INTEGER NOT NULL,
+        entity      TEXT NOT NULL CHECK (entity IN ('category', 'product', 'variant')),
+        entity_id   TEXT NOT NULL,
+        action      TEXT NOT NULL CHECK (action IN ('created', 'updated')),
+        before_json TEXT,
+        after_json  TEXT NOT NULL,
+        PRIMARY KEY (batch_id, seq)
+      );
+    `,
+  },
 ];
 
 /** Apply any migrations that have not run yet. Safe to call on every start. */
