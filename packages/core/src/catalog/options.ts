@@ -172,7 +172,7 @@ export class OptionService {
    * The groups that apply to an item: its own first, then those of its category and the categories above it.
    * A group listed twice appears once. Archived groups are left out.
    */
-  effectiveGroups(productId: string): OptionGroup[] {
+  effectiveGroups(productId: string, withInactiveValues = false): OptionGroup[] {
     const p = this.db.prepare("SELECT category_id FROM products WHERE id = ?").get(productId) as { category_id: string | null } | undefined;
     if (!p) throw new Error("Item not found");
     const ids = [...this.directGroupIds(productId)];
@@ -182,7 +182,7 @@ export class OptionService {
     for (const id of ids) {
       if (seen.has(id)) continue;
       seen.add(id);
-      const g = this.get(id, false);
+      const g = this.get(id, withInactiveValues);
       if (g && g.active) out.push(g);
     }
     return out;

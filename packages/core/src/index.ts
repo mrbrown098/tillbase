@@ -28,6 +28,8 @@ export type {
   Payment,
   Sale,
   SaleItem,
+  SaleItemOption,
+  SalePricing,
 } from "./sales.js";
 export { ReportService } from "./reports.js";
 export type { SalesSummary } from "./reports.js";
@@ -141,3 +143,4 @@ export {
   type Quote, type QuoteBreakdownLine, type QuoteContext, type QuoteErrorCode, type QuoteIssue, type QuoteItem, type QuoteOptionGroup,
   type QuoteOptionValue, type QuoteRequest, type QuoteVariant,
 } from "./pricing/quote.js";
+export { loadQuoteContext, quoteLine } from "./pricing/context.js";

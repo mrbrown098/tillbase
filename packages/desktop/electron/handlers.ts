@@ -394,32 +394,56 @@ export function createHandlers(
     async checkout(input): Promise<CheckoutResult> {
       const user = authorize("sell");
       if ((input.onAccountMinor ?? 0) > 0) authorize("khata.use");
-      if (input.lines.some((l) => (l.discountMinor ?? 0) > 0 || l.unitPriceMinor !== undefined)) {
-        authorize("discount");
-      }
+      if (input.lines.some((l) => (l.discountMinor ?? 0) > 0)) authorize("discount");
+      // Changing a price on purpose is its own permission. A price the screen merely showed is only checked
+      // against the catalogue (PRICE_MISMATCH), so it needs none.
+      const overriding = input.lines.some((l) => l.priceOverride !== undefined);
+      if (overriding) authorize("price.override");
       const shift = openShiftOrThrow();
       const sale = db.transaction(() => {
+        // The flags that skip price checks are set here and never taken from the page.
         const made = sales.checkout({
-          ...input,
+          lines: input.lines,
+          payments: input.payments,
+          customerId: input.customerId,
+          redeemPoints: input.redeemPoints,
+          walletMinor: input.walletMinor,
+          onAccountMinor: input.onAccountMinor,
+          allowNegativeStock: input.allowNegativeStock,
+          requestId: input.requestId,
           shiftId: shift.id,
           userId: user.id,
           cashier: user.name,
+          allowPriceOverride: can(user.role, "price.override"),
+          trustedPrices: false,
         });
-        const overrides = input.lines
-          .filter((l) => (l.discountMinor ?? 0) > 0 || l.unitPriceMinor !== undefined)
+        const discounts = input.lines
+          .filter((l) => (l.discountMinor ?? 0) > 0)
           .map((l) => {
             const p = products.get(l.productId);
             return { name: p?.name ?? l.productId, listPriceMinor: p?.priceMinor ?? null, soldAtMinor: l.unitPriceMinor ?? p?.priceMinor ?? null, discountMinor: l.discountMinor ?? 0 };
-          })
-          .filter((o) => o.discountMinor > 0 || (o.soldAtMinor !== null && o.soldAtMinor !== o.listPriceMinor));
+          });
         // A repeated request returns the sale that is already saved: it must not be noted twice.
-        if (overrides.length > 0 && !audit.has("sale.discount", made.id)) {
+        if (discounts.length > 0 && !audit.has("sale.discount", made.id)) {
           note(user, {
             action: "sale.discount",
             entity: "sale",
             entityId: made.id,
-            summary: `Discount or price change on ${made.receiptNo}`,
-            detail: { receiptNo: made.receiptNo, totalMinor: made.totalMinor, lines: overrides },
+            summary: `Discount on ${made.receiptNo}`,
+            detail: { receiptNo: made.receiptNo, totalMinor: made.totalMinor, lines: discounts },
+          });
+        }
+        const changed = made.items.filter((i) => i.pricing?.override);
+        if (changed.length > 0 && !audit.has("price.override", made.id)) {
+          note(user, {
+            action: "price.override",
+            entity: "sale",
+            entityId: made.id,
+            summary: `Price changed on ${made.receiptNo}: ${changed.map((i) => i.name).join(", ")}`,
+            detail: {
+              receiptNo: made.receiptNo,
+              lines: changed.map((i) => ({ name: i.name, quotedUnitMinor: i.pricing!.quotedUnitPriceMinor, soldUnitMinor: i.pricing!.soldUnitPriceMinor, reason: i.pricing!.override!.reason })),
+            },
           });
         }
         return made;

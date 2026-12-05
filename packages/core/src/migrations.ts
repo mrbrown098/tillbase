@@ -748,6 +748,24 @@ export const migrations: Migration[] = [
       CREATE UNIQUE INDEX idx_item_templates_name ON item_templates(lower(name));
     `,
   },
+  {
+    version: 14,
+    sql: `
+      -- What was sold on a line, in full: which variant, which options, and how the price was built. Sales made
+      -- before this version keep NULL / empty values here and are not touched.
+      ALTER TABLE sale_items ADD COLUMN variant_id TEXT;
+      ALTER TABLE sale_items ADD COLUMN variant_name TEXT;
+      ALTER TABLE sale_items ADD COLUMN options_json TEXT NOT NULL DEFAULT '[]';
+      ALTER TABLE sale_items ADD COLUMN pricing_json TEXT;
+      CREATE INDEX idx_sale_items_variant ON sale_items(variant_id) WHERE variant_id IS NOT NULL;
+
+      -- The same for items on an open order (their choices are kept until the order is paid).
+      ALTER TABLE order_items ADD COLUMN variant_id TEXT;
+      ALTER TABLE order_items ADD COLUMN variant_name TEXT;
+      ALTER TABLE order_items ADD COLUMN options_json TEXT NOT NULL DEFAULT '[]';
+      ALTER TABLE order_items ADD COLUMN pricing_json TEXT;
+    `,
+  },
 ];
 
 /** Apply any migrations that have not run yet. Safe to call on every start. */

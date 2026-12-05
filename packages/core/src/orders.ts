@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { loadQuoteContext, quoteLine } from "./pricing/context.js";
+import { quote } from "./pricing/quote.js";
 import type { Db } from "./db.js";
 import { localDate } from "./dates.js";
 import { tidy } from "./inventory.js";
-import { SaleService, type PaymentInput, type Sale } from "./sales.js";
+import { SaleService, type PaymentInput, type Sale, type SaleItemOption } from "./sales.js";
 import { customerSummary, type CustomerSummary } from "./customers.js";
 
 export const orderTypes = ["dine_in", "takeaway", "delivery"] as const;
@@ -50,6 +52,11 @@ export interface OrderItem {
   /** Catalogue price of one, before add-ons. */
   unitPriceMinor: number;
   modifiers: { id: string; name: string; priceMinor: number }[];
+  /** The variant chosen, for an item that has variants. */
+  variantId: string | null;
+  variantName: string | null;
+  /** The options chosen (size, extras...), as they were when the item was added. */
+  options: SaleItemOption[];
   note: string | null;
   sent: boolean;
   /** qty x (price + add-ons), before tax. */
@@ -276,7 +283,16 @@ export class OrderService {
     return this.mustGet(orderId);
   }
 
-  addItem(orderId: string, input: { productId: string; qty: number; modifierIds?: string[]; note?: string | null }): Order {
+  addItem(
+    orderId: string,
+    input: {
+      productId: string; qty: number; modifierIds?: string[]; note?: string | null;
+      /** For an item that has variants. */
+      variantId?: string | null;
+      /** Options chosen (size, extras...). */
+      options?: { groupId: string; valueId: string; qty?: number }[];
+    },
+  ): Order {
     this.mustOpen(orderId);
     if (!(input.qty > 0) || !Number.isFinite(input.qty)) throw new Error("Quantity must be greater than zero");
     const p = this.db.prepare("SELECT kind, active, name, is_system FROM products WHERE id = ?").get(input.productId) as
@@ -293,9 +309,21 @@ export class OrderService {
       const mod = toModifier(m);
       snaps.push({ id: mod.id, name: mod.name, priceMinor: mod.priceMinor, ingredientId: mod.ingredientId, ingredientQty: mod.ingredientQty });
     }
+    // The choices are checked now, so a bad one is found at the table and not at the till.
+    const ctx = loadQuoteContext(this.db, input.productId)!;
+    const q = quote(ctx, { variantId: input.variantId ?? null, qty: input.qty, selections: input.options ?? [], discount: null });
+    const variant = input.variantId ? ctx.variants.find((v) => v.id === input.variantId) ?? null : null;
+    const chosen: SaleItemOption[] = [];
+    for (const g of ctx.groups) {
+      for (const sel of input.options ?? []) {
+        if (sel.groupId !== g.id) continue;
+        const v = g.values.find((x) => x.id === sel.valueId)!;
+        chosen.push({ groupId: g.id, group: g.name, valueId: v.id, name: v.name, priceDeltaMinor: v.priceDeltaMinor, qty: sel.qty ?? 1 });
+      }
+    }
     this.db
-      .prepare("INSERT INTO order_items (id, order_id, product_id, qty, note, modifiers) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(randomUUID(), orderId, input.productId, input.qty, clean(input.note), JSON.stringify(snaps));
+      .prepare("INSERT INTO order_items (id, order_id, product_id, qty, note, modifiers, variant_id, variant_name, options_json, pricing_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(randomUUID(), orderId, input.productId, input.qty, clean(input.note), JSON.stringify(snaps), variant?.id ?? null, variant?.name ?? null, JSON.stringify(chosen), JSON.stringify({ unitPriceMinor: q.unitPriceMinor, quotedAt: new Date().toISOString() }));
     return this.mustGet(orderId);
   }
 
@@ -403,10 +431,14 @@ export class OrderService {
           ...o.items.map((i) => ({
             productId: i.productId,
             qty: i.qty,
-            unitPriceMinor: i.unitPriceMinor + i.modifiers.reduce((s, m) => s + m.priceMinor, 0),
+            variantId: i.variantId,
+            options: i.options.map((x) => ({ groupId: x.groupId, valueId: x.valueId, qty: x.qty })),
+            // Add-ons are charged on top of the catalogue price; the sale line records the difference as an override.
+            priceOverride: { unitPriceMinor: i.unitPriceMinor + i.modifiers.reduce((s, m) => s + m.priceMinor, 0), reason: "Order add-ons" },
           })),
-          ...(fee > 0 ? [{ productId: this.deliveryFeeProductId(), qty: 1, unitPriceMinor: fee }] : []),
+          ...(fee > 0 ? [{ productId: this.deliveryFeeProductId(), qty: 1, priceOverride: { unitPriceMinor: fee, reason: "Delivery charge" } }] : []),
         ],
+        trustedPrices: true,
         payments: input.payments,
         cashier: input.cashier,
         shiftId: input.shiftId,
@@ -642,17 +674,33 @@ export class OrderService {
   private build(r: OrderRow): Order {
     const rows = this.db
       .prepare(
-        `SELECT oi.id, oi.product_id AS pid, p.name, p.price_minor AS price, oi.qty, oi.note, oi.modifiers, oi.sent_at
+        `SELECT oi.id, oi.product_id AS pid, p.name, p.price_minor AS price, oi.qty, oi.note, oi.modifiers, oi.sent_at,
+                oi.variant_id, oi.variant_name, oi.options_json, oi.pricing_json
            FROM order_items oi JOIN products p ON p.id = oi.product_id
           WHERE oi.order_id = ? ORDER BY oi.rowid`,
       )
-      .all(r.id) as { id: string; pid: string; name: string; price: number; qty: number; note: string | null; modifiers: string; sent_at: string | null }[];
+      .all(r.id) as {
+        id: string; pid: string; name: string; price: number; qty: number; note: string | null; modifiers: string; sent_at: string | null;
+        variant_id: string | null; variant_name: string | null; options_json: string; pricing_json: string | null;
+      }[];
     const items: OrderItem[] = rows.map((x) => {
       const mods = (JSON.parse(x.modifiers) as ModSnap[]).map((m) => ({ id: m.id, name: m.name, priceMinor: m.priceMinor }));
-      const unit = x.price + mods.reduce((s, m) => s + m.priceMinor, 0);
+      const options = JSON.parse(x.options_json || "[]") as SaleItemOption[];
+      // A plain item costs what the catalogue says now. An item with a variant or options is priced the same way
+      // from the catalogue; if a choice was archived since, the price it was added at stands until it is fixed.
+      let base = x.price;
+      if (x.variant_id !== null || options.length > 0) {
+        try {
+          base = quoteLine(this.db, x.pid, { variantId: x.variant_id, qty: x.qty, selections: options.map((o) => ({ groupId: o.groupId, valueId: o.valueId, qty: o.qty })) }).unitPriceMinor;
+        } catch {
+          base = (JSON.parse(x.pricing_json ?? "{}") as { unitPriceMinor?: number }).unitPriceMinor ?? x.price;
+        }
+      }
+      const unit = base + mods.reduce((s, m) => s + m.priceMinor, 0);
       return {
-        id: x.id, productId: x.pid, name: x.name, qty: x.qty, unitPriceMinor: x.price,
-        modifiers: mods, note: x.note, sent: x.sent_at !== null, lineMinor: Math.round(unit * x.qty),
+        id: x.id, productId: x.pid, name: x.name, qty: x.qty, unitPriceMinor: base,
+        modifiers: mods, variantId: x.variant_id, variantName: x.variant_name, options,
+        note: x.note, sent: x.sent_at !== null, lineMinor: Math.round(unit * x.qty),
       };
     });
     return {
