@@ -1,6 +1,7 @@
 import type {
   BulkPriceInput,
   CatalogCsvResult,
+  PosCatalog,
   CatalogImportBatch,
   CatalogUndoResult,
   CategoryInput,
@@ -518,6 +519,7 @@ export type QuoteErrorCode = (typeof QUOTE_ERROR_CODES)[number];
 export type {
   BulkPriceInput, CategoryInput, GridResultRow, GridRowInput, ItemFieldsPatch, ItemTemplateInput, OptionGroupInput, OptionValueInput,
   PriceChange, PriceEditResult, PriceEditRow, PriceGridResult, VariantInput,
+  PosCatalog, PosCategory, PosItem, PosOptionGroup, PosOptionValue, PosVariant,
   CatalogCsvAction, CatalogCsvIssue, CatalogCsvResult, CatalogCsvRow, CatalogImportBatch, CatalogUndoResult,
 } from "@tillbase/core";
 
@@ -590,6 +592,14 @@ export interface TillbaseApi {
   listProducts(): Promise<ProductWithStock[]>;
   searchProducts(query: string): Promise<ProductWithStock[]>;
   findByBarcode(barcode: string): Promise<ProductWithStock | null>;
+  /**
+   * The server's price for one line, exactly as checkout will work it out (permission "sell"). The till shows this
+   * and never adds prices up itself. Errors start with a QuoteErrorCode ("OPTION_REQUIRED: ...").
+   * A `discount` needs the "discount" permission.
+   */
+  quoteItem(input: QuoteInput): Promise<Quote>;
+  /** Every sellable item with its variants, option groups and availability, in one call (permission "sell"). */
+  posCatalog(): Promise<PosCatalog>;
   checkout(input: Omit<CheckoutInput, "shiftId" | "userId" | "cashier">): Promise<CheckoutResult>;
   recentSales(limit?: number): Promise<Sale[]>;
   receiptText(saleId: string): Promise<string>;
@@ -851,6 +861,8 @@ export const channels: (keyof TillbaseApi)[] = [
   "listProducts",
   "searchProducts",
   "findByBarcode",
+  "quoteItem",
+  "posCatalog",
   "checkout",
   "recentSales",
   "receiptText",
