@@ -677,6 +677,8 @@ export interface TillbaseApi {
   checkout(input: Omit<CheckoutInput, "shiftId" | "userId" | "cashier">): Promise<CheckoutResult>;
   recentSales(limit?: number): Promise<Sale[]>;
   receiptText(saleId: string): Promise<string>;
+  /** The slip for a refund: the lines returned with their version, options and deal contents (permission "refund"). */
+  refundReceiptText(refundId: string): Promise<string>;
   voidSale(saleId: string, reason: string): Promise<Sale>;
   /** Manager or owner. The money comes out of the open shift; closed shifts are never changed. */
   refundSale(input: RefundInput): Promise<Refund>;
@@ -897,6 +899,7 @@ export interface TillbaseApi {
   listSystemPrinters(): Promise<{ name: string; isDefault: boolean }[]>;
   /** Print a sale's receipt (with the shop logo). Opens the cash drawer when the printer is set to and the sale took cash. */
   printReceipt(saleId: string): Promise<PrintResult>;
+  printRefundReceipt(refundId: string): Promise<PrintResult>;
   printKitchenTicket(ticket: KitchenTicket): Promise<PrintResult>;
   printStatement(customerId: string): Promise<PrintResult>;
   /** Settings: print a short test page (optionally opening the drawer too). */
@@ -949,6 +952,7 @@ export const channels: (keyof TillbaseApi)[] = [
   "checkout",
   "recentSales",
   "receiptText",
+  "refundReceiptText",
   "voidSale","refundSale","refundableSale","recentRefunds","listAudit","dayCloseReport",
   "listCatalogCategories","saveCatalogCategory","setCatalogCategoryActive","listOptionGroups","saveOptionGroup","setOptionGroupActive",
   "setItemOptionGroups","setCategoryOptionGroups","getItemCatalog","saveItemCatalog","archiveItem","restoreItem","duplicateItem","listVariants",
@@ -987,6 +991,6 @@ export const channels: (keyof TillbaseApi)[] = [
   "resetPin",
   "changeOwnPin",
   "chooseProductCsv","productCsvTemplate","exportProductCsv","saveCsvFile","previewProductCsv","importProductCsv",
-  "getPrinter","setPrinter","listSystemPrinters","printReceipt","printKitchenTicket","printStatement","printTestPage","openCashDrawer",
+  "getPrinter","setPrinter","listSystemPrinters","printReceipt","printRefundReceipt","printKitchenTicket","printStatement","printTestPage","openCashDrawer",
   "getBusinessProfile","saveBusinessProfile","beginOnboarding","finishOnboarding","restartOnboarding",
 ];

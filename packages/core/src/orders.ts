@@ -114,7 +114,18 @@ export interface KitchenTicket {
   tableLabel: string | null;
   note: string | null;
   /** Only what was newly sent, so the kitchen does not make things twice. */
-  items: { name: string; qty: number; modifiers: string[]; note: string | null }[];
+  items: {
+    name: string;
+    qty: number;
+    modifiers: string[];
+    note: string | null;
+    /** The version chosen, e.g. "Large". */
+    variant?: string | null;
+    /** The options chosen. `mode` is "remove" for one that takes an ingredient out ("No onion"), "add" otherwise. */
+    options?: { name: string; qty: number; mode?: "add" | "remove" | "replace" }[];
+    /** For a deal: what is in it, one entry per slot. `qty` is how many one deal contains. */
+    components?: { slot: string; name: string; variantName?: string | null; qty: number }[];
+  }[];
 }
 
 interface OrderRow {
@@ -360,13 +371,23 @@ export class OrderService {
         .prepare("UPDATE orders SET sent_at = COALESCE(sent_at, ?), kitchen_status = 'new' WHERE id = ?")
         .run(now, orderId);
     })();
+    // A choice that takes an ingredient out is printed as a removal ("- No onion"), so the kitchen does not add it.
+    const modeOf = new Map(
+      (this.db.prepare(`SELECT id, ingredient_mode AS mode FROM option_values WHERE id IN (${fresh.flatMap((i) => i.options).map(() => "?").join(",") || "''"})`).all(...fresh.flatMap((i) => i.options.map((o) => o.valueId))) as { id: string; mode: "add" | "remove" | "replace" }[]).map((r) => [r.id, r.mode]),
+    );
     return {
       orderId,
       token: o.token,
       type: o.type,
       tableLabel: o.tableLabel,
       note: o.note,
-      items: fresh.map((i) => ({ name: i.name, qty: i.qty, modifiers: i.modifiers.map((m) => m.name), note: i.note })),
+      items: fresh.map((i) => ({
+        name: i.name, qty: i.qty, modifiers: i.modifiers.map((m) => m.name), note: i.note,
+        // Only lines that have them carry these, so a plain line keeps the shape it always had.
+        ...(i.variantName ? { variant: i.variantName } : {}),
+        ...(i.options.length > 0 ? { options: i.options.map((o) => ({ name: o.name, qty: o.qty, mode: modeOf.get(o.valueId) ?? "add" })) } : {}),
+        ...(i.components.length > 0 ? { components: i.components.map((c) => ({ slot: c.slotName, name: c.name, variantName: c.variantName, qty: c.qtyPerUnit })) } : {}),
+      })),
     };
   }
 
