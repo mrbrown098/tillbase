@@ -63,8 +63,9 @@ export class VariantService {
 
   /** Validation and write for one variant, without syncing the product (so a grid can do it once). */
   saveInner(input: VariantInput): Variant {
-    const p = this.db.prepare("SELECT id, kind FROM products WHERE id = ?").get(input.productId) as { id: string; kind: string } | undefined;
+    const p = this.db.prepare("SELECT id, kind, is_bundle FROM products WHERE id = ?").get(input.productId) as { id: string; kind: string; is_bundle: number } | undefined;
     if (!p || p.kind !== "product") throw new Error("Item not found");
+    if (p.is_bundle === 1) throw new Error("A bundle cannot have variants. Make a separate item for each deal");
     const axes = normaliseAxes(input.axes);
     const key = axisKey(axes);
     const name = input.name === undefined || input.name.trim() === "" ? axes.map((a) => a.value).join(" / ") : cleanName("Variant name", input.name, 120);

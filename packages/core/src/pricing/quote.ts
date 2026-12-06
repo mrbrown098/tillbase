@@ -11,6 +11,7 @@ export const QUOTE_ERROR_CODES = [
   "VARIANT_REQUIRED", "VARIANT_NOT_ALLOWED", "VARIANT_NOT_FOUND", "VARIANT_INACTIVE", "VARIANT_UNAVAILABLE",
   "OPTION_GROUP_NOT_ALLOWED", "OPTION_NOT_FOUND", "OPTION_INACTIVE", "OPTION_UNAVAILABLE", "OPTION_REQUIRED", "OPTION_MIN", "OPTION_MAX",
   "OPTION_DUPLICATE", "OPTION_QTY", "INVALID_DISCOUNT", "DISCOUNT_TOO_LARGE", "NEGATIVE_PRICE", "PRICE_MISMATCH", "PRICE_OVERRIDE_NOT_ALLOWED",
+  "BUNDLE_SLOT_REQUIRED", "BUNDLE_SLOT_NOT_FOUND", "BUNDLE_SLOT_DUPLICATE", "BUNDLE_CHOICE_NOT_FOUND", "BUNDLE_CHOICE_UNAVAILABLE", "BUNDLE_MIXED_TAX",
 ] as const;
 export type QuoteErrorCode = (typeof QUOTE_ERROR_CODES)[number];
 
@@ -19,6 +20,8 @@ export interface QuoteIssue {
   message: string;
   groupId?: string;
   valueId?: string;
+  slotId?: string;
+  choiceId?: string;
 }
 
 /** Thrown for the first problem found. The message starts with the code ("OPTION_MAX: ..."). */
@@ -74,24 +77,59 @@ export interface QuoteOptionGroup {
   values: QuoteOptionValue[];
 }
 
+/** One thing that can fill a bundle slot. `usable` is false when the component is archived or not available. */
+export interface QuoteBundleChoice {
+  id: string;
+  productId: string;
+  variantId: string | null;
+  name: string;
+  variantName: string | null;
+  /** What the component would sell for on its own. Used only to share the bundle's tax and net over its parts. */
+  listPriceMinor: number;
+  upchargeMinor: number;
+  isDefault: boolean;
+  usable: boolean;
+  taxRateBp: number;
+}
+export interface QuoteBundleSlot { id: string; name: string; qty: number; choices: QuoteBundleChoice[] }
+
 /** The catalogue facts for one item: the item, its variants, and the option groups that apply to it. */
 export interface QuoteContext {
   item: QuoteItem;
   variants: QuoteVariant[];
   groups: QuoteOptionGroup[];
+  /** Present when the item is a bundle (deal). */
+  bundle?: { slots: QuoteBundleSlot[] } | null;
 }
 
 export interface QuoteRequest {
   variantId: string | null;
   qty: number;
   selections: { groupId: string; valueId: string; qty?: number }[];
+  /** For a bundle: the choice picked for each slot. A slot left out gets its default choice. */
+  components?: { slotId: string; choiceId: string }[];
   discount?: { kind: "amount"; amountMinor: number } | { kind: "percent"; basisPoints: number } | null;
 }
 
 export interface QuoteBreakdownLine {
-  kind: "base" | "variant" | "option" | "discount" | "tax";
+  kind: "base" | "variant" | "option" | "upcharge" | "discount" | "tax";
   label: string;
   amountMinor: number;
+}
+
+/** What fills one slot of a bundle line, for one bundle. */
+export interface QuoteComponent {
+  slotId: string;
+  slotName: string;
+  choiceId: string;
+  productId: string;
+  variantId: string | null;
+  name: string;
+  variantName: string | null;
+  /** How many of it one bundle contains. */
+  qtyPerUnit: number;
+  upchargeMinor: number;
+  listPriceMinor: number;
 }
 
 export interface Quote {
@@ -108,6 +146,40 @@ export interface Quote {
   taxMinor: number;
   totalMinor: number;
   breakdown: QuoteBreakdownLine[];
+  /** The parts of a bundle line (empty for any other item). */
+  components: QuoteComponent[];
+}
+
+/** Which choice fills each slot of a bundle: the one asked for, or the slot's default. */
+function resolveBundle(ctx: QuoteContext, req: QuoteRequest, add: (i: QuoteIssue) => void): QuoteComponent[] {
+  const out: QuoteComponent[] = [];
+  const bundle = ctx.bundle;
+  const asked = req.components ?? [];
+  if (!bundle) {
+    if (asked.length > 0) add({ code: "BUNDLE_SLOT_NOT_FOUND", message: `${ctx.item.name} is not a deal, so there is nothing to choose` });
+    return out;
+  }
+  const bySlot = new Map<string, string>();
+  for (const a of asked) {
+    const slot = bundle.slots.find((s) => s.id === a.slotId);
+    if (!slot) { add({ code: "BUNDLE_SLOT_NOT_FOUND", message: `${ctx.item.name} has no such part to choose`, slotId: a.slotId }); continue; }
+    if (bySlot.has(slot.id)) { add({ code: "BUNDLE_SLOT_DUPLICATE", message: `"${slot.name}" was chosen twice`, slotId: slot.id }); continue; }
+    bySlot.set(slot.id, a.choiceId);
+  }
+  for (const slot of bundle.slots) {
+    const wanted = bySlot.get(slot.id);
+    const choice = wanted !== undefined ? slot.choices.find((c) => c.id === wanted) : slot.choices.find((c) => c.isDefault);
+    if (wanted === undefined && !choice) { add({ code: "BUNDLE_SLOT_REQUIRED", message: `Choose "${slot.name}"`, slotId: slot.id }); continue; }
+    if (!choice) { add({ code: "BUNDLE_CHOICE_NOT_FOUND", message: `That is not one of the choices for "${slot.name}"`, slotId: slot.id, ...(wanted ? { choiceId: wanted } : {}) }); continue; }
+    const label = choice.variantName ? `${choice.name} (${choice.variantName})` : choice.name;
+    if (!choice.usable) { add({ code: "BUNDLE_CHOICE_UNAVAILABLE", message: `${label} is not available right now`, slotId: slot.id, choiceId: choice.id }); continue; }
+    if (choice.taxRateBp !== ctx.item.taxRateBp) {
+      add({ code: "BUNDLE_MIXED_TAX", message: `${label} is taxed at ${choice.taxRateBp / 100}% but ${ctx.item.name} at ${ctx.item.taxRateBp / 100}%. A deal has one tax rate`, slotId: slot.id, choiceId: choice.id });
+      continue;
+    }
+    out.push({ slotId: slot.id, slotName: slot.name, choiceId: choice.id, productId: choice.productId, variantId: choice.variantId, name: choice.name, variantName: choice.variantName, qtyPerUnit: slot.qty, upchargeMinor: choice.upchargeMinor, listPriceMinor: choice.listPriceMinor });
+  }
+  return out;
 }
 
 const isWhole = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n);
@@ -176,6 +248,9 @@ export function quoteIssues(ctx: QuoteContext, req: QuoteRequest): QuoteIssue[] 
     if (g.maxSelect !== null && n > g.maxSelect) add("OPTION_MAX", `"${g.name}" allows at most ${g.maxSelect} choice${g.maxSelect === 1 ? "" : "s"}`, g.id);
   }
 
+  // Bundle parts.
+  resolveBundle(ctx, req, (i) => issues.push(i));
+
   // Discount shape (its size is checked against the line once the price is known).
   const d = req.discount;
   if (d) {
@@ -209,6 +284,13 @@ export function quote(ctx: QuoteContext, req: QuoteRequest): Quote {
       breakdown.push({ kind: "option", label: qty === 1 ? `${g.name}: ${v.name}` : `${g.name}: ${v.name} x ${qty}`, amountMinor: amount });
     }
   }
+  // A deal's parts are never charged on their own; only the picked choices' upcharges are added.
+  const components = resolveBundle(ctx, req, () => undefined);
+  for (const c of components) {
+    if (c.upchargeMinor === 0) continue;
+    optionsPerUnit += c.upchargeMinor;
+    breakdown.push({ kind: "upcharge", label: `${c.slotName}: ${c.variantName ? `${c.name} (${c.variantName})` : c.name}`, amountMinor: c.upchargeMinor });
+  }
   const unitPrice = unitBase + optionsPerUnit;
   if (unitPrice < 0) throw new QuoteError([{ code: "NEGATIVE_PRICE", message: `The choices make the price of ${item.name} less than zero` }]);
 
@@ -236,5 +318,6 @@ export function quote(ctx: QuoteContext, req: QuoteRequest): Quote {
     taxMinor: tax,
     totalMinor: net + tax,
     breakdown,
+    components,
   };
 }

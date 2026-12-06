@@ -29,6 +29,7 @@ export type {
   Sale,
   SaleItem,
   SaleItemOption,
+  SaleItemComponent,
   SalePricing,
 } from "./sales.js";
 export { ReportService } from "./reports.js";
@@ -87,7 +88,7 @@ export { AccountingExportService, decimal } from "./accounting-export.js";
 export type { AccountingFile } from "./accounting-export.js";
 export { CustomerService, loyaltyConfig, defaultLoyalty, pointsFor, normalizePhone } from "./customers.js";
 export type { Customer, CustomerInput, CustomerSummary, CustomerHistory, CustomerVisit, LedgerEntry, LoyaltyConfig } from "./customers.js";
-export { allocateDiscount, totalsAfterDiscount } from "./discount.js";
+export { allocateDiscount, splitByWeight, totalsAfterDiscount } from "./discount.js";
 export { PurchaseOrderService } from "./purchase-orders.js";
 export type {
   PurchaseOrder, PurchaseOrderInput, PurchaseOrderLine, PurchaseOrderLineInput, PurchaseOrderReceipt,
@@ -140,7 +141,7 @@ export type {
 } from "./business.js";
 export {
   quote, quoteIssues, QuoteError, QUOTE_ERROR_CODES,
-  type Quote, type QuoteBreakdownLine, type QuoteContext, type QuoteErrorCode, type QuoteIssue, type QuoteItem, type QuoteOptionGroup,
+  type Quote, type QuoteBreakdownLine, type QuoteBundleChoice, type QuoteBundleSlot, type QuoteComponent, type QuoteContext, type QuoteErrorCode, type QuoteIssue, type QuoteItem, type QuoteOptionGroup,
   type QuoteOptionValue, type QuoteRequest, type QuoteVariant,
 } from "./pricing/quote.js";
 export { loadQuoteContext, quoteLine } from "./pricing/context.js";

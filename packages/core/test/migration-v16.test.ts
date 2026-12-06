@@ -16,6 +16,13 @@ function v15(): Db {
   return db;
 }
 const TABLES = ["sales", "sale_items", "payments", "refunds", "refund_items", "stock_movements", "audit_log", "products", "shifts", "users", "option_groups"];
+/** Runs the migrations up to and including `version`, the way a database at that release would have been migrated. */
+function migrateTo(db: Db, version: number): void {
+  for (const m of migrations) {
+    if (m.version <= (db.pragma("user_version", { simple: true }) as number) || m.version > version) continue;
+    db.transaction(() => { db.exec(m.sql); db.pragma(`user_version = ${m.version}`); })();
+  }
+}
 const all = (db: Db, t: string) => db.prepare(`SELECT * FROM ${t} ORDER BY rowid`).all();
 
 describe("migration v16 on a version 15 database", () => {
@@ -25,8 +32,8 @@ describe("migration v16 on a version 15 database", () => {
     expect(before.sales!.length).toBe(1);
     expect(before.refunds!.length).toBe(1);
     expect(before.audit_log!.length).toBeGreaterThan(0);
-    migrate(db);
-    expect(db.pragma("user_version", { simple: true })).toBe(migrations[migrations.length - 1]!.version);
+    migrateTo(db, 16);
+    expect(db.pragma("user_version", { simple: true })).toBe(16);
     for (const t of TABLES) expect(all(db, t)).toEqual(before[t]);
     expect(db.prepare("SELECT name, price_delta_minor, ingredient_id, ingredient_qty, ingredient_mode, replaces_id, replaces_qty FROM option_values").all()).toEqual([
       { name: "Extra A", price_delta_minor: 100, ingredient_id: null, ingredient_qty: 0, ingredient_mode: "add", replaces_id: null, replaces_qty: 0 },

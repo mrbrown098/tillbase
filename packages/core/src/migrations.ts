@@ -814,6 +814,54 @@ export const migrations: Migration[] = [
       CREATE INDEX idx_option_values_ingredient ON option_values(ingredient_id);
     `,
   },
+  {
+    version: 17,
+    sql: `
+      -- Bundles (deals). A bundle is an ordinary sellable item (is_bundle = 1) with a fixed price and one tax rate.
+      -- It is made of slots; each slot has a quantity and the choices that can fill it (a component item or one of its
+      -- variants, an optional upcharge, at most one default). Paid extras are the item's normal option groups.
+      ALTER TABLE products ADD COLUMN is_bundle INTEGER NOT NULL DEFAULT 0;
+      CREATE TABLE bundle_slots (
+        id        TEXT PRIMARY KEY,
+        bundle_id TEXT NOT NULL REFERENCES products(id),
+        name      TEXT NOT NULL,
+        qty       INTEGER NOT NULL DEFAULT 1 CHECK (qty >= 1),
+        sort      INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE UNIQUE INDEX idx_bundle_slots_name ON bundle_slots(bundle_id, lower(name));
+      CREATE TABLE bundle_choices (
+        id            TEXT PRIMARY KEY,
+        slot_id       TEXT NOT NULL REFERENCES bundle_slots(id),
+        product_id    TEXT NOT NULL REFERENCES products(id),
+        variant_id    TEXT REFERENCES variants(id),
+        upcharge_minor INTEGER NOT NULL DEFAULT 0 CHECK (upcharge_minor >= 0),
+        is_default    INTEGER NOT NULL DEFAULT 0,
+        sort          INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE UNIQUE INDEX idx_bundle_choices_component ON bundle_choices(slot_id, product_id, COALESCE(variant_id, ''));
+      CREATE INDEX idx_bundle_choices_product ON bundle_choices(product_id);
+      -- What was chosen is kept on the order line, and what a sold bundle line was made of on the sale line.
+      ALTER TABLE order_items ADD COLUMN components_json TEXT;
+      CREATE TABLE sale_item_components (
+        id           TEXT PRIMARY KEY,
+        sale_item_id TEXT NOT NULL REFERENCES sale_items(id),
+        seq          INTEGER NOT NULL,
+        slot_id      TEXT,
+        slot_name    TEXT NOT NULL,
+        product_id   TEXT NOT NULL REFERENCES products(id),
+        variant_id   TEXT,
+        name         TEXT NOT NULL,
+        variant_name TEXT,
+        qty_per_unit REAL NOT NULL,
+        qty          REAL NOT NULL,
+        upcharge_minor INTEGER NOT NULL DEFAULT 0,
+        net_minor    INTEGER NOT NULL DEFAULT 0,
+        tax_minor    INTEGER NOT NULL DEFAULT 0,
+        cogs_minor   INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX idx_sale_item_components_item ON sale_item_components(sale_item_id);
+    `,
+  },
 ];
 
 /** Apply any migrations that have not run yet. Safe to call on every start. */

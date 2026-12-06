@@ -1,4 +1,7 @@
 import type {
+  Bundle,
+  BundleInput,
+  QuoteComponent,
   BulkPriceInput,
   CatalogCsvResult,
   PosCatalog,
@@ -232,6 +235,7 @@ export type AuditAction =
   | "catalog.option_group"
   | "catalog.item_options"
   | "catalog.item"
+  | "catalog.bundle"
   | "catalog.variant"
   | "catalog.template"
   | "catalog.bulk_price"
@@ -470,12 +474,20 @@ export interface QuoteInput {
   /** Units sold. May be fractional for items sold by weight or length. */
   qty: number;
   selections: QuoteSelection[];
+  /** For a bundle (deal): the choice picked for each slot. A slot left out gets its default choice. */
+  components?: BundlePick[];
   discount?: QuoteDiscount | null;
+}
+
+/** The choice made for one slot of a bundle. */
+export interface BundlePick {
+  slotId: string;
+  choiceId: string;
 }
 
 /** One line of the price explanation, in the order the price is built. */
 export interface QuoteBreakdownLine {
-  kind: "base" | "variant" | "option" | "discount" | "tax";
+  kind: "base" | "variant" | "option" | "upcharge" | "discount" | "tax";
   label: string;
   /** Per unit for `base`, `variant` and `option`; for the whole line for `discount` and `tax`. */
   amountMinor: number;
@@ -502,6 +514,8 @@ export interface Quote {
   /** `netMinor` + `taxMinor`. */
   totalMinor: number;
   breakdown: QuoteBreakdownLine[];
+  /** What a bundle contains for this quote (empty for an ordinary item). Components are never charged on top of the bundle price. */
+  components: QuoteComponent[];
 }
 
 /**
@@ -532,6 +546,12 @@ export const QUOTE_ERROR_CODES = [
   "NEGATIVE_PRICE",
   "PRICE_MISMATCH",
   "PRICE_OVERRIDE_NOT_ALLOWED",
+  "BUNDLE_SLOT_REQUIRED",
+  "BUNDLE_SLOT_NOT_FOUND",
+  "BUNDLE_SLOT_DUPLICATE",
+  "BUNDLE_CHOICE_NOT_FOUND",
+  "BUNDLE_CHOICE_UNAVAILABLE",
+  "BUNDLE_MIXED_TAX",
 ] as const;
 export type QuoteErrorCode = (typeof QUOTE_ERROR_CODES)[number];
 
@@ -539,7 +559,8 @@ export type QuoteErrorCode = (typeof QUOTE_ERROR_CODES)[number];
 export type {
   BulkPriceInput, CategoryInput, GridResultRow, GridRowInput, ItemFieldsPatch, ItemTemplateInput, OptionGroupInput, OptionValueInput,
   PriceChange, PriceEditResult, PriceEditRow, PriceGridResult, VariantInput,
-  PosCatalog, PosCategory, PosItem, PosOptionGroup, PosOptionValue, PosVariant,
+  QuoteComponent, Bundle, BundleSlot, BundleChoice, BundleInput, BundleSlotInput, BundleChoiceInput, SaleItemComponent,
+  PosCatalog, PosCategory, PosItem, PosBundle, PosBundleSlot, PosBundleChoice, PosOptionGroup, PosOptionValue, PosVariant,
   CatalogCsvAction, CatalogCsvIssue, CatalogCsvResult, CatalogCsvRow, CatalogImportBatch, CatalogUndoResult,
 } from "@tillbase/core";
 
@@ -622,6 +643,12 @@ export interface TillbaseApi {
    * A `discount` needs the "discount" permission.
    */
   quoteItem(input: QuoteInput): Promise<Quote>;
+  /** The slots and choices of a bundle, or null when the item is not one (permission "sell"). */
+  getBundle(productId: string): Promise<Bundle | null>;
+  /** Manager or owner. Replaces the slots of a bundle and makes the item one. Audited. */
+  saveBundle(productId: string, input: BundleInput): Promise<Bundle>;
+  /** Manager or owner. The item stops being a bundle (past sales keep their snapshot). Audited. */
+  clearBundle(productId: string): Promise<void>;
   /** Every sellable item with its variants, option groups and availability, in one call (permission "sell"). */
   posCatalog(): Promise<PosCatalog>;
   checkout(input: Omit<CheckoutInput, "shiftId" | "userId" | "cashier">): Promise<CheckoutResult>;
@@ -706,6 +733,7 @@ export interface TillbaseApi {
       productId: string; qty: number; modifierIds?: string[]; note?: string | null;
       variantId?: string | null;
       options?: { groupId: string; valueId: string; qty?: number }[];
+      components?: BundlePick[];
     },
   ): Promise<Order>;
   setOrderItemQty(itemId: string, qty: number): Promise<Order>;
@@ -888,6 +916,9 @@ export const channels: (keyof TillbaseApi)[] = [
   "lookupCode",
   "searchItems",
   "quoteItem",
+  "getBundle",
+  "saveBundle",
+  "clearBundle",
   "posCatalog",
   "checkout",
   "recentSales",
