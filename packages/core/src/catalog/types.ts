@@ -9,6 +9,20 @@ export interface CatalogCategory {
   sort: number;
 }
 
+export type IngredientMode = "add" | "replace" | "remove";
+
+/** The stock a choice uses up when sold. See migration v16. */
+export interface OptionIngredient {
+  mode: IngredientMode;
+  /** add: the extra item; replace: the item used instead; remove: the item left out. */
+  productId: string;
+  /** Per unit sold and per time the choice is taken. */
+  qty: number;
+  /** replace only: the item that is not used any more, and how much of it. */
+  replacesProductId: string | null;
+  replacesQty: number;
+}
+
 export interface OptionValue {
   id: string;
   groupId: string;
@@ -17,6 +31,8 @@ export interface OptionValue {
   sort: number;
   active: boolean;
   available: boolean;
+  /** Null: the choice uses no stock. */
+  ingredient: OptionIngredient | null;
 }
 
 export interface OptionGroup {

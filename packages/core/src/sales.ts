@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { useWithOptions, type OptionStockNote } from "./catalog/consumption.js";
 import { loadQuoteContext } from "./pricing/context.js";
 import { QuoteError, quote } from "./pricing/quote.js";
 import type { Db } from "./db.js";
@@ -41,6 +42,8 @@ export interface SaleItemOption {
   name: string;
   priceDeltaMinor: number;
   qty: number;
+  /** The stock this choice used up (per unit sold), as it was at the time. Absent when it used none. */
+  stock?: OptionStockNote;
 }
 
 /** How a line's price was built, kept with the line. */
@@ -276,7 +279,7 @@ export class SaleService {
           avgCost: number;
           qty: number;
         }[];
-        const uses: Use[] =
+        const baseUses: Use[] =
           recipe.length > 0
             ? recipe.map((r) => ({
                 productId: r.id,
@@ -296,13 +299,6 @@ export class SaleService {
                   track: p.track_stock === 1,
                 },
               ];
-        for (const u of uses) {
-          if (!u.track) continue;
-          const cur = needs.get(u.productId);
-          if (cur) cur.qty += u.qty;
-          else needs.set(u.productId, { name: u.name, unit: u.unit, qty: u.qty });
-        }
-        const cogs = uses.reduce((sum, u) => sum + Math.round(u.qty * u.avgCost), 0);
 
         const variant = line.variantId ? loadQuoteContext(this.db, p.id)!.variants.find((v) => v.id === line.variantId) ?? null : null;
         const chosen: SaleItemOption[] = [];
@@ -314,6 +310,19 @@ export class SaleService {
             chosen.push({ groupId: g.id, group: g.name, valueId: v.id, name: v.name, priceDeltaMinor: v.priceDeltaMinor, qty: sel.qty ?? 1 });
           }
         }
+        // What the chosen options add to or take out of the stock this line uses.
+        const { uses, notes } = useWithOptions(this.db, baseUses, chosen.map((c) => ({ valueId: c.valueId, qty: c.qty })), line.qty);
+        for (const c of chosen) {
+          const n = notes.get(c.valueId);
+          if (n) c.stock = n;
+        }
+        for (const u of uses) {
+          if (!u.track) continue;
+          const cur = needs.get(u.productId);
+          if (cur) cur.qty += u.qty;
+          else needs.set(u.productId, { name: u.name, unit: u.unit, qty: u.qty });
+        }
+        const cogs = uses.reduce((sum, u) => sum + Math.round(u.qty * u.avgCost), 0);
         const label = `${p.name}${variant ? ` (${variant.name})` : ""}${chosen.length > 0 ? ` + ${chosen.map((c) => (c.qty > 1 ? `${c.name} x ${c.qty}` : c.name)).join(", ")}` : ""}`;
         const pricing: SalePricing = { unitBaseMinor: q.unitBaseMinor, optionsPerUnitMinor: q.optionsPerUnitMinor, quotedUnitPriceMinor: q.unitPriceMinor, soldUnitPriceMinor: unit, override };
         return { p, qty: line.qty, unit, gross, lineDiscount, lineTax: 0, total: 0, uses, cogs, variant, chosen, label, pricing };

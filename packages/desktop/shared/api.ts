@@ -390,6 +390,17 @@ export interface OptionValue {
   active: boolean;
   /** Temporarily out (sold out today) without being archived. */
   available: boolean;
+  /** The stock this choice uses when sold, or null if it uses none. Checkout uses it up and a refund gives it back. */
+  ingredient: OptionIngredient | null;
+}
+
+/** What a choice does to stock. add: uses `qty` more of the ingredient. remove: uses `qty` less of it than the item normally does. replace: uses `replacesQty` less of the replaced ingredient and `qty` more of this one. All per unit sold and per time chosen. */
+export interface OptionIngredient {
+  mode: "add" | "replace" | "remove";
+  productId: string;
+  qty: number;
+  replacesProductId: string | null;
+  replacesQty: number;
 }
 
 /** A question asked when selling an item: size, extras, cooking style. */

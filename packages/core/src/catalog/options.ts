@@ -1,15 +1,17 @@
 import { randomUUID } from "node:crypto";
 import type { Db } from "../db.js";
 import { CategoryService } from "./categories.js";
-import type { OptionGroup, OptionValue } from "./types.js";
+import type { IngredientMode, OptionGroup, OptionIngredient, OptionValue } from "./types.js";
 import { cleanName, nowIso, uniqueMessage, wholeCount, wholeMoney } from "./util.js";
 
 interface GroupRow { id: string; name: string; mode: "single" | "multiple"; required: number; min_select: number; max_select: number | null; sort: number; active: number }
-interface ValueRow { id: string; group_id: string; name: string; price_delta_minor: number; sort: number; active: number; available: number }
+interface ValueRow { id: string; group_id: string; name: string; price_delta_minor: number; sort: number; active: number; available: number; ingredient_id: string | null; ingredient_qty: number; ingredient_mode: IngredientMode; replaces_id: string | null; replaces_qty: number }
 
 const toValue = (r: ValueRow): OptionValue => ({
   id: r.id, groupId: r.group_id, name: r.name, priceDeltaMinor: r.price_delta_minor, sort: r.sort, active: r.active === 1, available: r.available === 1,
+  ingredient: r.ingredient_id ? { mode: r.ingredient_mode, productId: r.ingredient_id, qty: r.ingredient_qty, replacesProductId: r.replaces_id, replacesQty: r.replaces_qty } : null,
 });
+const VALUE_COLS = "id, group_id, name, price_delta_minor, sort, active, available, ingredient_id, ingredient_qty, ingredient_mode, replaces_id, replaces_qty";
 
 export interface OptionValueInput {
   id?: string;
@@ -18,6 +20,8 @@ export interface OptionValueInput {
   sort?: number;
   active?: boolean;
   available?: boolean;
+  /** The stock this choice uses. Leave out to keep what it has; null to make it use none. */
+  ingredient?: { mode?: IngredientMode; productId: string; qty: number; replacesProductId?: string | null; replacesQty?: number } | null;
 }
 
 export interface OptionGroupInput {
@@ -54,7 +58,7 @@ export class OptionService {
 
   private build(g: GroupRow, includeInactive: boolean): OptionGroup {
     const values = this.db
-      .prepare(`SELECT id, group_id, name, price_delta_minor, sort, active, available FROM option_values WHERE group_id = ? ${includeInactive ? "" : "AND active = 1"} ORDER BY sort, lower(name), rowid`)
+      .prepare(`SELECT ${VALUE_COLS} FROM option_values WHERE group_id = ? ${includeInactive ? "" : "AND active = 1"} ORDER BY sort, lower(name), rowid`)
       .all(g.id) as ValueRow[];
     return {
       id: g.id, name: g.name, mode: g.mode, required: g.required === 1, minSelect: g.min_select, maxSelect: g.max_select,
@@ -116,19 +120,39 @@ export class OptionService {
     const sort = v.sort === undefined ? undefined : wholeCount("Sort order", v.sort, -1_000_000);
     try {
       if (v.id) {
-        const cur = this.db.prepare("SELECT id, group_id, name, price_delta_minor, sort, active, available FROM option_values WHERE id = ? AND group_id = ?").get(v.id, groupId) as ValueRow | undefined;
+        const cur = this.db.prepare(`SELECT ${VALUE_COLS} FROM option_values WHERE id = ? AND group_id = ?`).get(v.id, groupId) as ValueRow | undefined;
         if (!cur) throw new Error("That choice does not belong to this group");
         this.db
-          .prepare("UPDATE option_values SET name=?, price_delta_minor=?, sort=?, active=?, available=?, updated_at=? WHERE id=?")
-          .run(name, delta ?? cur.price_delta_minor, sort ?? cur.sort, v.active === undefined ? cur.active : v.active ? 1 : 0, v.available === undefined ? cur.available : v.available ? 1 : 0, now, v.id);
+          .prepare("UPDATE option_values SET name=?, price_delta_minor=?, sort=?, active=?, available=?, ingredient_id=?, ingredient_qty=?, ingredient_mode=?, replaces_id=?, replaces_qty=?, updated_at=? WHERE id=?")
+          .run(name, delta ?? cur.price_delta_minor, sort ?? cur.sort, v.active === undefined ? cur.active : v.active ? 1 : 0, v.available === undefined ? cur.available : v.available ? 1 : 0, ...this.ingredientCols(v, toValue(cur).ingredient), now, v.id);
       } else {
         this.db
-          .prepare("INSERT INTO option_values (id, group_id, name, price_delta_minor, sort, active, available, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)")
-          .run(randomUUID(), groupId, name, delta ?? 0, sort ?? 0, v.active === false ? 0 : 1, v.available === false ? 0 : 1, now, now);
+          .prepare("INSERT INTO option_values (id, group_id, name, price_delta_minor, sort, active, available, ingredient_id, ingredient_qty, ingredient_mode, replaces_id, replaces_qty, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+          .run(randomUUID(), groupId, name, delta ?? 0, sort ?? 0, v.active === false ? 0 : 1, v.available === false ? 0 : 1, ...this.ingredientCols(v, null), now, now);
       }
     } catch (e) {
       throw uniqueMessage(e, `A choice called "${name}" in this group`);
     }
+  }
+
+  /** Checks the stock link of a choice and gives the five columns to store. Undefined input keeps `cur`. */
+  private ingredientCols(v: OptionValueInput, cur: OptionIngredient | null): [string | null, number, IngredientMode, string | null, number] {
+    const link = v.ingredient === undefined ? cur : v.ingredient === null ? null : {
+      mode: v.ingredient.mode ?? "add", productId: v.ingredient.productId, qty: v.ingredient.qty,
+      replacesProductId: v.ingredient.replacesProductId ?? null, replacesQty: v.ingredient.replacesQty ?? 0,
+    };
+    if (!link) return [null, 0, "add", null, 0];
+    if (!["add", "replace", "remove"].includes(link.mode)) throw new Error("Choose whether the choice adds, replaces or removes an ingredient");
+    const exists = (id: string) => this.db.prepare("SELECT 1 FROM products WHERE id = ? AND is_system = 0").get(id) !== undefined;
+    if (!exists(link.productId)) throw new Error("The ingredient this choice uses was not found");
+    if (!(link.qty > 0) || !Number.isFinite(link.qty)) throw new Error("Say how much of the ingredient the choice uses (more than zero)");
+    if (link.mode === "replace") {
+      if (!link.replacesProductId || !exists(link.replacesProductId)) throw new Error("Choose the ingredient this choice replaces");
+      if (link.replacesProductId === link.productId) throw new Error("A choice cannot replace an ingredient with itself");
+      if (!(link.replacesQty > 0) || !Number.isFinite(link.replacesQty)) throw new Error("Say how much of the replaced ingredient is no longer used (more than zero)");
+      return [link.productId, link.qty, "replace", link.replacesProductId, link.replacesQty];
+    }
+    return [link.productId, link.qty, link.mode, null, 0];
   }
 
   setActive(id: string, active: boolean): OptionGroup {
