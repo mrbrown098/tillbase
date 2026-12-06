@@ -1,4 +1,7 @@
 import type {
+  AvailabilityRule,
+  AvailabilityRuleInput,
+  AvailabilityTarget,
   Bundle,
   BundleInput,
   QuoteComponent,
@@ -236,6 +239,7 @@ export type AuditAction =
   | "catalog.item_options"
   | "catalog.item"
   | "catalog.bundle"
+  | "catalog.availability"
   | "catalog.variant"
   | "catalog.template"
   | "catalog.bulk_price"
@@ -467,6 +471,14 @@ export interface QuoteSelection {
 export type QuoteDiscount = { kind: "amount"; amountMinor: number } | { kind: "percent"; basisPoints: number };
 
 /** What the till asks to be priced. The caller never sends a price: the core works it out from the catalogue. */
+/** Schedules and sold-out-today state of one item, as `getAvailability` returns them. */
+export interface ItemAvailability {
+  item: AvailabilityRule[];
+  variants: Record<string, AvailabilityRule[]>;
+  soldOutToday: boolean;
+  variantsSoldOutToday: string[];
+}
+
 export interface QuoteInput {
   productId: string;
   /** Required when the item has variants, and must be null when it has none. */
@@ -552,6 +564,8 @@ export const QUOTE_ERROR_CODES = [
   "BUNDLE_CHOICE_NOT_FOUND",
   "BUNDLE_CHOICE_UNAVAILABLE",
   "BUNDLE_MIXED_TAX",
+  "ITEM_NOT_AVAILABLE",
+  "VARIANT_NOT_AVAILABLE",
 ] as const;
 export type QuoteErrorCode = (typeof QUOTE_ERROR_CODES)[number];
 
@@ -559,7 +573,7 @@ export type QuoteErrorCode = (typeof QUOTE_ERROR_CODES)[number];
 export type {
   BulkPriceInput, CategoryInput, GridResultRow, GridRowInput, ItemFieldsPatch, ItemTemplateInput, OptionGroupInput, OptionValueInput,
   PriceChange, PriceEditResult, PriceEditRow, PriceGridResult, VariantInput,
-  QuoteComponent, Bundle, BundleSlot, BundleChoice, BundleInput, BundleSlotInput, BundleChoiceInput, SaleItemComponent,
+  AvailabilityRule, AvailabilityRuleInput, AvailabilityTarget, QuoteComponent, Bundle, BundleSlot, BundleChoice, BundleInput, BundleSlotInput, BundleChoiceInput, SaleItemComponent,
   PosCatalog, PosCategory, PosItem, PosBundle, PosBundleSlot, PosBundleChoice, PosOptionGroup, PosOptionValue, PosVariant,
   CatalogCsvAction, CatalogCsvIssue, CatalogCsvResult, CatalogCsvRow, CatalogImportBatch, CatalogUndoResult,
 } from "@tillbase/core";
@@ -643,6 +657,15 @@ export interface TillbaseApi {
    * A `discount` needs the "discount" permission.
    */
   quoteItem(input: QuoteInput): Promise<Quote>;
+  /** When an item and its variants can be sold: schedules, and whether they are sold out today (permission "sell"). */
+  getAvailability(productId: string): Promise<ItemAvailability>;
+  /** Manager or owner. Replaces the schedule of an item (variantId null) or one variant; an empty list means always on. Audited. */
+  saveAvailabilityRules(productId: string, variantId: string | null, rules: AvailabilityRuleInput[]): Promise<AvailabilityRule[]>;
+  /**
+   * Bulk sold-out switch for the counter (permission "sell", audited). `scope` "today" (default) ends at midnight shop time;
+   * "until_restocked" stays until someone turns it back on. All or nothing; `changed` counts what actually changed.
+   */
+  setSoldOut(input: { targets: AvailabilityTarget[]; soldOut: boolean; scope?: "today" | "until_restocked" }): Promise<{ changed: number; names: string[] }>;
   /** The slots and choices of a bundle, or null when the item is not one (permission "sell"). */
   getBundle(productId: string): Promise<Bundle | null>;
   /** Manager or owner. Replaces the slots of a bundle and makes the item one. Audited. */
@@ -917,6 +940,9 @@ export const channels: (keyof TillbaseApi)[] = [
   "searchItems",
   "quoteItem",
   "getBundle",
+  "getAvailability",
+  "saveAvailabilityRules",
+  "setSoldOut",
   "saveBundle",
   "clearBundle",
   "posCatalog",

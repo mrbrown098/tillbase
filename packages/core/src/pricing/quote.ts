@@ -12,6 +12,7 @@ export const QUOTE_ERROR_CODES = [
   "OPTION_GROUP_NOT_ALLOWED", "OPTION_NOT_FOUND", "OPTION_INACTIVE", "OPTION_UNAVAILABLE", "OPTION_REQUIRED", "OPTION_MIN", "OPTION_MAX",
   "OPTION_DUPLICATE", "OPTION_QTY", "INVALID_DISCOUNT", "DISCOUNT_TOO_LARGE", "NEGATIVE_PRICE", "PRICE_MISMATCH", "PRICE_OVERRIDE_NOT_ALLOWED",
   "BUNDLE_SLOT_REQUIRED", "BUNDLE_SLOT_NOT_FOUND", "BUNDLE_SLOT_DUPLICATE", "BUNDLE_CHOICE_NOT_FOUND", "BUNDLE_CHOICE_UNAVAILABLE", "BUNDLE_MIXED_TAX",
+  "ITEM_NOT_AVAILABLE", "VARIANT_NOT_AVAILABLE",
 ] as const;
 export type QuoteErrorCode = (typeof QUOTE_ERROR_CODES)[number];
 
@@ -49,6 +50,8 @@ export interface QuoteItem {
   hasVariants: boolean;
   basePriceMinor: number;
   taxRateBp: number;
+  /** Why it cannot be sold now ("is sold out for today"), when `available` is false. */
+  unavailableReason?: string;
 }
 
 export interface QuoteVariant {
@@ -57,6 +60,7 @@ export interface QuoteVariant {
   priceMinor: number;
   active: boolean;
   available: boolean;
+  unavailableReason?: string;
 }
 
 export interface QuoteOptionValue {
@@ -193,7 +197,7 @@ export function quoteIssues(ctx: QuoteContext, req: QuoteRequest): QuoteIssue[] 
 
   if (item.kind !== "product") add("NOT_SELLABLE", `${item.name} is an ingredient and cannot be sold`);
   else if (!item.active) add("PRODUCT_INACTIVE", `${item.name} is archived`);
-  else if (!item.available) add("NOT_SELLABLE", `${item.name} is not available right now`);
+  else if (!item.available) add("ITEM_NOT_AVAILABLE", `${item.name} ${item.unavailableReason ?? "is not available right now"}`);
 
   if (typeof req.qty !== "number" || !Number.isFinite(req.qty) || !(req.qty > 0)) add("INVALID_QTY", "Quantity must be greater than zero");
 
@@ -204,7 +208,7 @@ export function quoteIssues(ctx: QuoteContext, req: QuoteRequest): QuoteIssue[] 
       const v = ctx.variants.find((x) => x.id === req.variantId);
       if (!v) add("VARIANT_NOT_FOUND", `That version does not belong to ${item.name}`);
       else if (!v.active) add("VARIANT_INACTIVE", `${item.name} (${v.name}) is archived`);
-      else if (!v.available) add("VARIANT_UNAVAILABLE", `${item.name} (${v.name}) is not available right now`);
+      else if (!v.available) add("VARIANT_NOT_AVAILABLE", `${item.name} (${v.name}) ${v.unavailableReason ?? "is not available right now"}`);
     }
   } else if (req.variantId !== null && req.variantId !== undefined) {
     add("VARIANT_NOT_ALLOWED", `${item.name} has no versions to choose from`);

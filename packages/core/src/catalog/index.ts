@@ -14,3 +14,4 @@ export * from "./pos.js";
 export * from "./lookup.js";
 export * from "./consumption.js";
 export * from "./bundles.js";
+export * from "./availability.js";

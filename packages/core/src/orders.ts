@@ -154,8 +154,9 @@ export class OrderService {
   constructor(
     private readonly db: Db,
     receiptPrefix = "R",
+    private readonly clock: () => Date = () => new Date(),
   ) {
-    this.sales = new SaleService(db, receiptPrefix);
+    this.sales = new SaleService(db, receiptPrefix, clock);
   }
 
   // ---- Add-ons ---------------------------------------------------------------
@@ -314,7 +315,7 @@ export class OrderService {
       snaps.push({ id: mod.id, name: mod.name, priceMinor: mod.priceMinor, ingredientId: mod.ingredientId, ingredientQty: mod.ingredientQty });
     }
     // The choices are checked now, so a bad one is found at the table and not at the till.
-    const ctx = loadQuoteContext(this.db, input.productId)!;
+    const ctx = loadQuoteContext(this.db, input.productId, this.clock())!;
     const q = quote(ctx, { variantId: input.variantId ?? null, qty: input.qty, selections: input.options ?? [], components: input.components ?? [], discount: null });
     const variant = input.variantId ? ctx.variants.find((v) => v.id === input.variantId) ?? null : null;
     const chosen: SaleItemOption[] = [];
@@ -697,7 +698,7 @@ export class OrderService {
       let base = x.price;
       if (x.variant_id !== null || options.length > 0 || components.length > 0) {
         try {
-          base = quoteLine(this.db, x.pid, { variantId: x.variant_id, qty: x.qty, selections: options.map((o) => ({ groupId: o.groupId, valueId: o.valueId, qty: o.qty })), components: components.map((c) => ({ slotId: c.slotId, choiceId: c.choiceId })) }).unitPriceMinor;
+          base = quoteLine(this.db, x.pid, { variantId: x.variant_id, qty: x.qty, selections: options.map((o) => ({ groupId: o.groupId, valueId: o.valueId, qty: o.qty })), components: components.map((c) => ({ slotId: c.slotId, choiceId: c.choiceId })) }, this.clock()).unitPriceMinor;
         } catch {
           base = (JSON.parse(x.pricing_json ?? "{}") as { unitPriceMinor?: number }).unitPriceMinor ?? x.price;
         }

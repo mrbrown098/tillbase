@@ -862,6 +862,24 @@ export const migrations: Migration[] = [
       CREATE INDEX idx_sale_item_components_item ON sale_item_components(sale_item_id);
     `,
   },
+  {
+    // Availability: "sold out today" (ends at midnight shop time) and day/time schedules, for items and variants.
+    version: 18,
+    sql: `
+      ALTER TABLE products ADD COLUMN sold_out_on TEXT;
+      ALTER TABLE variants ADD COLUMN sold_out_on TEXT;
+      CREATE TABLE availability_rules (
+        id         TEXT PRIMARY KEY,
+        product_id TEXT NOT NULL REFERENCES products(id),
+        variant_id TEXT REFERENCES variants(id),
+        weekdays   INTEGER NOT NULL CHECK (weekdays BETWEEN 1 AND 127),
+        start_min  INTEGER NOT NULL CHECK (start_min BETWEEN 0 AND 1439),
+        end_min    INTEGER NOT NULL CHECK (end_min BETWEEN 1 AND 1440),
+        CHECK (start_min <> end_min)
+      );
+      CREATE INDEX idx_availability_rules_product ON availability_rules(product_id);
+    `,
+  },
 ];
 
 /** Apply any migrations that have not run yet. Safe to call on every start. */

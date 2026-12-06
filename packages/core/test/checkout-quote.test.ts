@@ -120,7 +120,7 @@ describe("checkout prices lines on the server", () => {
     const a = item("Item A", 1_000);
     const v = variants.save({ productId: a, axes: [{ axis: "Size", value: "S" }], priceMinor: 2_000 });
     db.prepare("UPDATE products SET available = 0 WHERE id = ?").run(a);
-    expect(codeOf(() => sale([{ productId: a, qty: 1, variantId: v.id }]))).toBe("NOT_SELLABLE");
+    expect(codeOf(() => sale([{ productId: a, qty: 1, variantId: v.id }]))).toBe("ITEM_NOT_AVAILABLE");
     db.prepare("UPDATE products SET available = 1 WHERE id = ?").run(a);
     variants.setActive(v.id, false);
     expect(codeOf(() => sale([{ productId: a, qty: 1, variantId: v.id }]))).toBe("VARIANT_NOT_ALLOWED"); // no active variant left: the item is plain again

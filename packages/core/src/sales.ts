@@ -209,6 +209,8 @@ export class SaleService {
     private readonly db: Db,
     /** Short prefix for receipt numbers, e.g. a till or branch code. */
     private readonly receiptPrefix = "R",
+    /** The shop's clock, for availability schedules. Tests set it; the app uses the real time. */
+    private readonly clock: () => Date = () => new Date(),
   ) {}
 
   /**
@@ -264,7 +266,7 @@ export class SaleService {
         if (p.kind !== "product") throw new Error(`${p.name} is an ingredient and cannot be sold`);
 
         // The price is worked out here from the catalogue: base or variant price, then the chosen options.
-        const q = quote(loadQuoteContext(this.db, p.id)!, { variantId: line.variantId ?? null, qty: line.qty, selections: line.options ?? [], components: line.components ?? [], discount: null });
+        const q = quote(loadQuoteContext(this.db, p.id, this.clock(), { ignoreAvailability: input.trustedPrices === true })!, { variantId: line.variantId ?? null, qty: line.qty, selections: line.options ?? [], components: line.components ?? [], discount: null });
         if (line.unitPriceMinor !== undefined && line.unitPriceMinor !== q.unitPriceMinor) {
           throw new QuoteError([{ code: "PRICE_MISMATCH", message: `The price of ${p.name} is not what the screen showed. Refresh the item and try again` }]);
         }
@@ -324,9 +326,9 @@ export class SaleService {
         });
         const baseUses: Use[] = parts.length > 0 ? merge(parts.flatMap((x) => x.uses)) : usesOf(p, line.qty);
 
-        const variant = line.variantId ? loadQuoteContext(this.db, p.id)!.variants.find((v) => v.id === line.variantId) ?? null : null;
+        const variant = line.variantId ? loadQuoteContext(this.db, p.id, this.clock(), { ignoreAvailability: input.trustedPrices === true })!.variants.find((v) => v.id === line.variantId) ?? null : null;
         const chosen: SaleItemOption[] = [];
-        const ctx = loadQuoteContext(this.db, p.id)!;
+        const ctx = loadQuoteContext(this.db, p.id, this.clock(), { ignoreAvailability: input.trustedPrices === true })!;
         for (const g of ctx.groups) {
           for (const sel of line.options ?? []) {
             if (sel.groupId !== g.id) continue;
