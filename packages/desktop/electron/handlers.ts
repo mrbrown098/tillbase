@@ -49,6 +49,7 @@ import {
   can,
   drawerKickJob,
   formatKitchenTicket,
+  formatRefundReceipt,
   withTillbaseFooter,
   formatReceipt,
   formatStatement,
@@ -285,6 +286,14 @@ export function createHandlers(
       width: s.receiptWidth,
       footer: s.receiptFooter,
     });
+  };
+
+  const refundText = (refundId: string): string => {
+    const r = refunds.get(refundId);
+    const sale = r ? sales.get(r.saleId) : undefined;
+    if (!r || !sale) throw new Error("Refund not found");
+    const st = settings.get();
+    return formatRefundReceipt(r, sale, { storeName: st.storeName, currency: st.currency, locale: st.locale, width: st.receiptWidth, footer: st.receiptFooter });
   };
 
   const view = (summary: ReturnType<ShiftService["summary"]>, user: User): ShiftSummaryView => {
@@ -630,6 +639,10 @@ export function createHandlers(
     async listAudit(query) {
       authorize("audit.view");
       return audit.list(query ?? {});
+    },
+    async refundReceiptText(refundId) {
+      authorize("refund");
+      return refundText(refundId);
     },
     async recentRefunds(limit = 50) {
       authorize("refund");
@@ -1550,6 +1563,11 @@ export function createHandlers(
       } catch {
         return [];
       }
+    },
+    async printRefundReceipt(refundId) {
+      authorize("refund");
+      const text = refundText(refundId);
+      return sendJob((o) => receiptJob(text, o), { logo: true, drawer: refunds.get(refundId)?.method === "cash" });
     },
     async printReceipt(saleId) {
       authorize("sell");

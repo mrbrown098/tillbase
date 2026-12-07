@@ -53,7 +53,7 @@ export type { ReportCentre, MethodTotal, ProductPerformance, SlowProduct, StockL
 export { buildReportHtml, reportTitles, PDF_FOOTER_TEMPLATE } from "./report-print.js";
 export type { ReportKind, ReportDocInput, ReportShop } from "./report-print.js";
 export { TILLBASE_FOOTER, withTillbaseFooter } from "./branding.js";
-export { formatReceipt, formatStatement, formatKitchenTicket } from "./receipt.js";
+export { formatReceipt, formatStatement, formatKitchenTicket, formatRefundReceipt, baseItemName, itemDetailLines, type ItemDetail } from "./receipt.js";
 export type { ReceiptOptions } from "./receipt.js";
 export { RecipeService } from "./recipes.js";
 export type { Recipe, RecipeLine } from "./recipes.js";

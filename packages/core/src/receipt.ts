@@ -3,6 +3,7 @@ import { TILLBASE_FOOTER } from "./branding.js";
 import type { Statement } from "./customers.js";
 import type { Sale } from "./sales.js";
 import type { KitchenTicket } from "./orders.js";
+import type { Refund } from "./refunds.js";
 
 export interface ReceiptOptions {
   storeName: string;
@@ -27,6 +28,58 @@ function row(left: string, right: string, width: number): string {
   return left + " ".repeat(space) + right;
 }
 
+
+/** What a line is made of, as the parts of it that can be printed on their own lines. */
+export interface ItemDetail {
+  name: string;
+  variantName?: string | null;
+  options?: { name: string; qty: number; stock?: { mode: string } }[];
+  components?: { slotName: string; name: string; variantName?: string | null; qtyPerUnit: number }[];
+}
+
+/**
+ * The sale line's stored name has the version and the options joined on ("Item A (L) + Extra A"), which suits
+ * lists and reports. On paper they get their own lines, so take them off again. The suffix is rebuilt the way
+ * checkout built it, so a name that does not end with it (an old sale, or an item renamed by hand) is left alone.
+ */
+export function baseItemName(it: ItemDetail): string {
+  const opts = it.options ?? [];
+  const suffix =
+    (it.variantName ? ` (${it.variantName})` : "") +
+    (opts.length > 0 ? ` + ${opts.map((c) => (c.qty > 1 ? `${c.name} x ${c.qty}` : c.name)).join(", ")}` : "");
+  return suffix && it.name.endsWith(suffix) ? it.name.slice(0, it.name.length - suffix.length) : it.name;
+}
+
+/** Break a long line at spaces so nothing is cut off on narrow paper; continuation lines hang under the text. */
+function wrapLine(text: string, width: number, hang: string): string[] {
+  if (text.length <= width) return [text];
+  const out: string[] = [];
+  let cur = "";
+  for (const word of text.split(" ")) {
+    const next = cur === "" ? word : `${cur} ${word}`;
+    if (next.length > width && cur !== "") { out.push(cur); cur = hang + word; }
+    else cur = next;
+    while (cur.length > width) { out.push(cur.slice(0, width)); cur = hang + cur.slice(width); }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+/**
+ * The version, the chosen options and the contents of a bundle, one per line and indented, in this order.
+ * A removal ("No onion", a choice that takes an ingredient out) starts with "-", every other option with "+".
+ */
+export function itemDetailLines(it: ItemDetail, width: number, indent = "  "): string[] {
+  const lines: string[] = [];
+  if (it.variantName) lines.push(`${indent}${it.variantName}`);
+  for (const o of it.options ?? []) lines.push(`${indent}${o.stock?.mode === "remove" ? "-" : "+"} ${o.name}${o.qty > 1 ? ` x${o.qty}` : ""}`);
+  for (const c of it.components ?? []) {
+    const what = `${c.name}${c.variantName ? ` (${c.variantName})` : ""}${c.qtyPerUnit > 1 ? ` x${c.qtyPerUnit}` : ""}`;
+    lines.push(`${indent}${c.slotName}: ${what}`);
+  }
+  return lines.flatMap((l) => wrapLine(l, width, indent + "  "));
+}
+
 /** Plain-text receipt, ready for a thermal printer or an on-screen preview. */
 export function formatReceipt(sale: Sale, opts: ReceiptOptions): string {
   const width = opts.width ?? 32;
@@ -44,7 +97,8 @@ export function formatReceipt(sale: Sale, opts: ReceiptOptions): string {
   out.push(line);
 
   for (const it of sale.items) {
-    out.push(it.name.slice(0, width));
+    out.push(...wrapLine(baseItemName(it), width, "  "));
+    out.push(...itemDetailLines(it, width));
     out.push(
       row(`  ${it.qty} x ${money(it.unitPriceMinor)}`, money(it.totalMinor), width),
     );
@@ -121,21 +175,74 @@ export function formatStatement(st: Statement, opts: ReceiptOptions & { printedA
   return out.join("\n");
 }
 
+
+const methodLabel: Record<string, string> = { cash: "Cash", card: "Card", bank_transfer: "Bank transfer", other: "Other" };
+
+/**
+ * The slip handed over with a refund: which sale it is for, each line returned with its version, options and
+ * (for a deal) its contents, the money given back and why. `sale` is the sale the refund belongs to.
+ */
+export function formatRefundReceipt(refund: Refund, sale: Sale, opts: ReceiptOptions): string {
+  const width = opts.width ?? 32;
+  const money = (m: number) => formatMoney(m, opts.currency, opts.locale);
+  const line = "-".repeat(width);
+  const out: string[] = [];
+  out.push(opts.storeName.slice(0, width));
+  out.push("REFUND");
+  out.push(line);
+  out.push(`Sale:    ${refund.receiptNo}`);
+  out.push(`Date:    ${localStamp(refund.createdAt)}`);
+  if (refund.userName) out.push(`By:      ${refund.userName}`);
+  out.push(line);
+  for (const l of refund.lines) {
+    const it = sale.items.find((x) => x.id === l.saleItemId);
+    out.push(...wrapLine(it ? baseItemName(it) : l.name, width, "  "));
+    if (it) out.push(...itemDetailLines(it, width));
+    out.push(row(`  ${l.qty} of ${it?.qty ?? l.qty} returned`, `-${money(l.amountMinor)}`, width));
+  }
+  out.push(line);
+  if (refund.taxMinor > 0) out.push(row("Tax included", money(refund.taxMinor), width));
+  out.push(row("REFUNDED", money(refund.amountMinor), width));
+  out.push(row("Paid back by", methodLabel[refund.method] ?? refund.method, width));
+  if (refund.reference) out.push(`Ref: ${refund.reference}`.slice(0, width));
+  if (refund.reason) out.push(...wrapLine(`Reason: ${refund.reason}`, width, "  "));
+  out.push(line);
+  out.push(opts.footer ?? "Thank you!");
+  out.push(TILLBASE_FOOTER);
+  return out.join("\n");
+}
+
 const orderTypeLabel = { dine_in: "Dine-in", takeaway: "Takeaway", delivery: "Delivery" } as const;
 
 /** The kitchen ticket: only what was newly sent, with add-ons and notes. `width` is 28 on screen, 32 or 48 on paper. */
 export function formatKitchenTicket(t: KitchenTicket, opts: { width?: number } = {}): string {
   const width = opts.width ?? 28;
   const rule = "-".repeat(width);
-  const lines = t.items.map(
-    (i) => `${i.qty} x ${i.name}${i.modifiers.length ? `\n    + ${i.modifiers.join(", ")}` : ""}${i.note ? `\n    NOTE: ${i.note}` : ""}`,
-  );
+  const lines = t.items.flatMap((i) => {
+    const out = wrapLine(`${i.qty} x ${i.name}`, width, "    ");
+    // The version, options and deal contents, then add-ons and the note. Tickets from older screens may lack the new fields.
+    out.push(
+      ...itemDetailLines(
+        {
+          name: i.name,
+          variantName: i.variant ?? null,
+          options: (i.options ?? []).map((o) => ({ name: o.name, qty: o.qty, stock: { mode: o.mode ?? "add" } })),
+          components: (i.components ?? []).map((c) => ({ slotName: c.slot, name: c.name, variantName: c.variantName ?? null, qtyPerUnit: c.qty })),
+        },
+        width,
+        "    ",
+      ),
+    );
+    if (i.modifiers.length) out.push(...wrapLine(`    + ${i.modifiers.join(", ")}`, width, "      "));
+    if (i.note) out.push(...wrapLine(`    NOTE: ${i.note}`, width, "      "));
+    return out;
+  });
   return [
     `KITCHEN  #${t.token}`,
     `${orderTypeLabel[t.type]}${t.tableLabel ? `  Table ${t.tableLabel}` : ""}`,
     rule,
     ...lines,
-    ...(t.note ? [rule, `ORDER NOTE: ${t.note}`] : []),
+    ...(t.note ? [rule, ...wrapLine(`ORDER NOTE: ${t.note}`, width, "  ")] : []),
     rule,
     TILLBASE_FOOTER,
   ].join("\n");
