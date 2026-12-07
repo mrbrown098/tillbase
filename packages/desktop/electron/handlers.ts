@@ -3,6 +3,8 @@ import {
   CategoryService,
   ItemCatalogService,
   CatalogCsvService,
+  loadPosCatalog,
+  quoteLine,
   OptionService,
   PriceToolsService,
   TemplateService,
@@ -403,6 +405,21 @@ export function createHandlers(
       authorize("sell");
       const p = products.findByBarcode(barcode);
       return p ? one(p.id) : null;
+    },
+    async quoteItem(input) {
+      authorize("sell");
+      if (!input || typeof input !== "object" || typeof input.productId !== "string") throw new Error("Choose an item to price");
+      if (input.discount) authorize("discount");
+      return quoteLine(db, input.productId, {
+        variantId: typeof input.variantId === "string" ? input.variantId : null,
+        qty: input.qty,
+        selections: Array.isArray(input.selections) ? input.selections.map((x) => ({ groupId: x.groupId, valueId: x.valueId, ...(x.qty !== undefined ? { qty: x.qty } : {}) })) : [],
+        discount: input.discount ?? null,
+      });
+    },
+    async posCatalog() {
+      authorize("sell");
+      return loadPosCatalog(db);
     },
     async checkout(input): Promise<CheckoutResult> {
       const user = authorize("sell");

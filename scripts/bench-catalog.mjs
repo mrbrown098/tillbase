@@ -15,7 +15,7 @@ import { performance } from "node:perf_hooks";
 const root = resolve(fileURLToPath(import.meta.url), "..", "..");
 const core = await import(pathToFileURL(resolve(root, "packages/core/dist/index.js")).href);
 const {
-  openDatabase, CatalogCsvService, PriceToolsService, ProductService, SaleService, ShiftService, UserService, loadQuoteContext, quote,
+  openDatabase, CatalogCsvService, loadPosCatalog, PriceToolsService, ProductService, SaleService, ShiftService, UserService, loadQuoteContext, quote,
 } = core;
 
 const sizes = process.argv.slice(2).map(Number).filter((n) => n > 0);
@@ -93,6 +93,7 @@ for (const items of sizes) {
     const pick = () => ids[Math.floor(r() * ids.length)];
     const products = new ProductService(db);
     res.listAllMs = ms(time(() => products.list()).ms);
+    res.posCatalogMs = ms(time(() => loadPosCatalog(db)).ms);
     res.searchMs = ms(perCall(200, (i) => products.search(`Item ${pad(1 + ((i * 37) % items))}`)));
     res.barcodeMs = ms(perCall(200, () => products.findByBarcode(String(3_000_000_000 + (1 + Math.floor(r() * items)) * 10))));
     res.quoteMs = ms(perCall(500, () => {
@@ -127,7 +128,7 @@ for (const items of sizes) {
 const rowsOut = [
   ["catalogue items", "items"], ["variants", "variants"], ["csv rows", "csvRows"], ["csv size (KB)", "csvKB"], ["database (MB)", "dbMB"],
   ["csv preview (ms)", "previewMs"], ["csv import (ms)", "importMs"], ["csv re-import, no change (ms)", "reimportUnchangedMs"], ["csv export (ms)", "exportMs"],
-  ["list all items (ms)", "listAllMs"], ["search by name (ms/call)", "searchMs"], ["barcode lookup (ms/call)", "barcodeMs"],
+  ["list all items (ms)", "listAllMs"], ["POS catalogue, one call (ms)", "posCatalogMs"], ["search by name (ms/call)", "searchMs"], ["barcode lookup (ms/call)", "barcodeMs"],
   ["quote one line (ms/call)", "quoteMs"], ["checkout 2 lines (ms/sale)", "checkoutMs"], ["bulk price +5% preview (ms)", "bulkPricePreviewMs"], ["bulk price +5% apply (ms)", "bulkPriceApplyMs"],
 ];
 const w = Math.max(...rowsOut.map(([l]) => l.length));

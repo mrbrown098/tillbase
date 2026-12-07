@@ -10,3 +10,4 @@ export {
 } from "./price-tools.js";
 export { axisKey, normaliseAxes } from "./util.js";
 export * from "./csv.js";
+export * from "./pos.js";
