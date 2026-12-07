@@ -9,6 +9,9 @@ import {
   quoteLine,
   OptionService,
   BundleService,
+  AvailabilityService,
+  rulesFor,
+  unavailableReason,
   PriceToolsService,
   TemplateService,
   VariantService,
@@ -133,6 +136,7 @@ export function createHandlers(
   const optionsCat = new OptionService(db);
   const variantsCat = new VariantService(db);
   const bundles = new BundleService(db);
+  const availability = new AvailabilityService(db);
   const itemsCat = new ItemCatalogService(db);
   const templatesCat = new TemplateService(db);
   const priceTools = new PriceToolsService(db);
@@ -145,7 +149,7 @@ export function createHandlers(
   const nameOfItem = (id: string) => itemsCat.get(id)?.name ?? "an item";
   const capped = <T,>(rows: T[], n = 200) => ({ rows: rows.slice(0, n), more: Math.max(0, rows.length - n) });
   const inventory = new InventoryService(db);
-  const sales = new SaleService(db, receiptPrefix);
+  const sales = new SaleService(db, receiptPrefix, () => new Date(now()));
   const reports = new ReportService(db);
   const settings = new SettingsService(db);
   const users = new UserService(db, now);
@@ -158,7 +162,7 @@ export function createHandlers(
   const finance = new FinanceService(db);
   const dayClose = new DayCloseService(db);
   const accounting = new AccountingExportService(db);
-  const orders = new OrderService(db, receiptPrefix);
+  const orders = new OrderService(db, receiptPrefix, () => new Date(now()));
   const productCsv = new ProductCsvService(db);
   const customers = new CustomerService(db);
   const refunds = new RefundService(db);
@@ -259,11 +263,16 @@ export function createHandlers(
     if (!p) throw new Error("Product not found");
     return { ...p, stock: inventory.stockOf(id) };
   };
+  const variantState = (v: { id: string; available: number; sold_out_on: string | null }, productId = ""): { available: boolean; unavailableReason: string | null } => {
+    const owner = productId || (db.prepare("SELECT product_id FROM variants WHERE id = ?").get(v.id) as { product_id: string }).product_id;
+    const why = unavailableReason({ available: v.available === 1, soldOutOn: v.sold_out_on, rules: rulesFor(db, owner).variant.get(v.id) ?? [] }, new Date(now()));
+    return { available: why === null, unavailableReason: why };
+  };
   const match = (m: ReturnType<typeof lookupCode> & object): ItemMatch => {
-    const v = m.variantId ? (db.prepare("SELECT id, name, sku, barcode, price_minor, available FROM variants WHERE id = ?").get(m.variantId) as { id: string; name: string; sku: string | null; barcode: string | null; price_minor: number; available: number }) : null;
+    const v = m.variantId ? (db.prepare("SELECT id, name, sku, barcode, price_minor, available, sold_out_on FROM variants WHERE id = ?").get(m.variantId) as { id: string; name: string; sku: string | null; barcode: string | null; price_minor: number; available: number; sold_out_on: string | null }) : null;
     return {
       product: one(m.productId),
-      variant: v ? { id: v.id, name: v.name, sku: v.sku, barcode: v.barcode, priceMinor: v.price_minor, available: v.available === 1 } : null,
+      variant: v ? { id: v.id, name: v.name, sku: v.sku, barcode: v.barcode, priceMinor: v.price_minor, ...variantState(v) } : null,
       matchedOn: m.matchedOn,
     };
   };
@@ -443,7 +452,7 @@ export function createHandlers(
         selections: Array.isArray(input.selections) ? input.selections.map((x) => ({ groupId: x.groupId, valueId: x.valueId, ...(x.qty !== undefined ? { qty: x.qty } : {}) })) : [],
         components: Array.isArray(input.components) ? input.components.map((c) => ({ slotId: c.slotId, choiceId: c.choiceId })) : [],
         discount: input.discount ?? null,
-      });
+      }, new Date(now()));
     },
     async getBundle(productId) {
       authorize("sell");
@@ -466,9 +475,35 @@ export function createHandlers(
         note(user, { action: "catalog.bundle", entity: "product", entityId: productId, summary: `Stopped selling ${products.get(productId)?.name ?? productId} as a deal`, detail: { before, after: null } });
       })();
     },
+    async getAvailability(productId) {
+      authorize("sell");
+      return availability.get(productId, new Date(now()));
+    },
+    async saveAvailabilityRules(productId, variantId, rules) {
+      const user = authorize("products.manage");
+      return db.transaction(() => {
+        const before = availability.get(productId);
+        const saved = availability.setRules(productId, variantId, rules);
+        note(user, { action: "catalog.availability", entity: "product", entityId: productId, summary: `${saved.length === 0 ? "Removed the schedule of" : "Set the schedule of"} ${products.get(productId)?.name ?? productId}`, detail: { variantId, before: variantId ? before.variants[variantId] ?? [] : before.item, after: saved } });
+        return saved;
+      })();
+    },
+    async setSoldOut(input) {
+      // Marking things sold out is an everyday job at the counter, so it needs only the sell permission; every change is audited.
+      const user = authorize("sell");
+      if (!input || !Array.isArray(input.targets)) throw new Error("Choose at least one item");
+      return db.transaction(() => {
+        const scope = input.scope === "until_restocked" ? "until_restocked" : "today";
+        const r = availability.setSoldOut(input.targets, input.soldOut === true, scope, new Date(now()));
+        if (r.changed > 0) {
+          note(user, { action: "catalog.availability", entity: "product", entityId: input.targets[0]!.productId, summary: `${input.soldOut ? "Sold out" : "Back on"}${scope === "today" ? " today" : ""}: ${r.names.slice(0, 5).join(", ")}${r.names.length > 5 ? ` and ${r.names.length - 5} more` : ""}`, detail: { scope, soldOut: input.soldOut === true, items: r.names } });
+        }
+        return r;
+      })();
+    },
     async posCatalog() {
       authorize("sell");
-      return loadPosCatalog(db);
+      return loadPosCatalog(db, new Date(now()));
     },
     async checkout(input): Promise<CheckoutResult> {
       const user = authorize("sell");

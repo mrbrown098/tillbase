@@ -81,7 +81,7 @@ describe("quote errors use the contract codes", () => {
   it("refuses items that cannot be sold", () => {
     const base = ctx();
     expect(codeOf(ctx({ item: { ...base.item, active: false } }), req())).toBe("PRODUCT_INACTIVE");
-    expect(codeOf(ctx({ item: { ...base.item, available: false } }), req())).toBe("NOT_SELLABLE");
+    expect(codeOf(ctx({ item: { ...base.item, available: false } }), req())).toBe("ITEM_NOT_AVAILABLE");
     expect(codeOf(ctx({ item: { ...base.item, kind: "ingredient" } }), req())).toBe("NOT_SELLABLE");
   });
 
@@ -98,7 +98,7 @@ describe("quote errors use the contract codes", () => {
     expect(codeOf(withV, req())).toBe("VARIANT_REQUIRED");
     expect(codeOf(withV, req({ variantId: "other-items-variant" }))).toBe("VARIANT_NOT_FOUND");
     expect(codeOf(withV, req({ variantId: "old" }))).toBe("VARIANT_INACTIVE");
-    expect(codeOf(withV, req({ variantId: "out" }))).toBe("VARIANT_UNAVAILABLE");
+    expect(codeOf(withV, req({ variantId: "out" }))).toBe("VARIANT_NOT_AVAILABLE");
     expect(codeOf(withV, req({ variantId: "ok" }))).toBeNull();
     expect(codeOf(ctx(), req({ variantId: "ok" }))).toBe("VARIANT_NOT_ALLOWED");
   });
