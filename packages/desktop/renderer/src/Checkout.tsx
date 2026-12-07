@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { taxFor } from "@tillbase/core/money";
 import type { Customer, LoyaltyConfig, PaymentInput, SalePaymentMethod } from "@tillbase/core";
-import type { ProductWithStock } from "../../shared/api";
+import type { PosCatalog, PosItem, Quote } from "../../shared/api";
 import { api } from "./api";
 import { useApp } from "./context";
 import { CustomerPicker } from "./CustomerPicker";
@@ -10,26 +9,22 @@ import { minorToInput, parseMoney } from "./format";
 import { Modal, ReceiptView, PrintArea } from "./Modal";
 import { MAX_REFERENCE, buildPayment, methodLabel, saleMethods, summarizePayments } from "./payments";
 import { PrintNotice, usePrinting } from "./printing";
-
-interface Line {
-  product: ProductWithStock;
-  qty: number;
-  discountMinor: number;
-}
-
-function lineTotals(l: Line) {
-  const gross = Math.round(l.qty * l.product.priceMinor);
-  const net = Math.max(0, gross - l.discountMinor);
-  const tax = taxFor(net, l.product.taxRateBp);
-  return { gross, net, tax, total: net + tax };
-}
+import { ItemList } from "./pos/ItemList";
+import { SelectionSheet, type Chosen } from "./pos/SelectionSheet";
+import { quoteMessage } from "./pos/errors";
+import {
+  allQuoted, describeLine, filterItems, findByCode, needsSelection, quoteSignature, selectionKey, toCheckoutLine,
+  totalsFromQuotes, unitsInCart, type CartLine,
+} from "./pos/model";
 
 export function Checkout({ onOpenShift }: { onOpenShift: () => void }) {
   const { money, toast, session, can } = useApp();
   const shiftOpen = session.shift !== null;
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<ProductWithStock[]>([]);
-  const [cart, setCart] = useState<Line[]>([]);
+  const [categoryId, setCategoryId] = useState<string | null>(null);
+  const [catalog, setCatalog] = useState<PosCatalog | null>(null);
+  const [cart, setCart] = useState<CartLine[]>([]);
+  const [choosingItem, setChoosingItem] = useState<PosItem | null>(null);
   const [paying, setPaying] = useState(false);
   // One id per payment attempt: if the same dialog is confirmed twice (a double tap, a retry after a
   // dropped answer) the core returns the sale it already saved instead of selling again.
@@ -51,119 +46,146 @@ export function Checkout({ onOpenShift }: { onOpenShift: () => void }) {
     void printing.run(() => api.printReceipt(done.saleId), { auto: true });
   }, [done, printing.run]);
 
-  // Live search (and the default product grid when the box is empty).
+  // The whole sellable menu, read once and again after each sale (stock changes). Searching and categories work on it
+  // in memory, so typing never waits for the database.
   useEffect(() => {
     let cancelled = false;
-    const t = setTimeout(() => {
-      api
-        .searchProducts(query)
-        .then((r) => !cancelled && setResults(r.slice(0, 60)))
-        .catch((e: Error) => toast(e.message, "error"));
-    }, 120);
+    api
+      .posCatalog()
+      .then((c) => !cancelled && setCatalog(c))
+      .catch((e: Error) => toast(e.message, "error"));
     return () => {
       cancelled = true;
-      clearTimeout(t);
     };
-  }, [query, toast, done]);
+  }, [toast, done]);
 
   useEffect(() => {
     api.getLoyalty().then(setConfig).catch(() => undefined);
   }, []);
 
-  const billLines = useMemo<BillLine[]>(
-    () => cart.map((l) => ({ netMinor: lineTotals(l).net, taxRateBp: l.product.taxRateBp })),
-    [cart],
-  );
+  const items = catalog?.items ?? [];
+  const shown = useMemo(() => filterItems(items, catalog?.categories ?? [], query, categoryId), [items, catalog, query, categoryId]);
+  // Only categories that have something to sell are offered as filters.
+  const categoryChips = useMemo(() => {
+    if (!catalog) return [];
+    const used = new Set(items.map((i) => i.categoryId).filter((x): x is string => x !== null));
+    const withParents = new Set(used);
+    for (const c of catalog.categories) if (used.has(c.id)) for (let p = c.parentId; p; p = catalog.categories.find((x) => x.id === p)?.parentId ?? null) withParents.add(p);
+    return catalog.categories.filter((c) => withParents.has(c.id));
+  }, [catalog, items]);
 
-  const totals = useMemo(() => {
-    let subtotal = 0;
-    let discount = 0;
-    let tax = 0;
+  // The price of every line comes from the backend. A line is asked again whenever its quantity or discount changes.
+  useEffect(() => {
     for (const l of cart) {
-      const t = lineTotals(l);
-      subtotal += t.gross;
-      discount += l.discountMinor;
-      tax += t.tax;
+      const sig = quoteSignature(l.qty, l.discountMinor);
+      if (l.quoteFor === sig) continue;
+      void api
+        .quoteItem({
+          productId: l.item.id,
+          variantId: l.variantId,
+          qty: l.qty,
+          selections: l.options,
+          ...(l.item.bundle ? { components: l.components } : {}),
+          ...(l.discountMinor > 0 ? { discount: { kind: "amount" as const, amountMinor: l.discountMinor } } : {}),
+        })
+        .then((q) => setCart((cur) => cur.map((x) => (x.key === l.key && quoteSignature(x.qty, x.discountMinor) === sig ? { ...x, quote: q, quoteFor: sig, quoteError: null } : x))))
+        .catch((e: Error) =>
+          setCart((cur) => cur.map((x) => (x.key === l.key && quoteSignature(x.qty, x.discountMinor) === sig ? { ...x, quote: null, quoteFor: sig, quoteError: quoteMessage(e.message) } : x))),
+        );
     }
-    return { subtotal, discount, tax, total: subtotal - discount + tax };
   }, [cart]);
 
+  const totals = useMemo(() => totalsFromQuotes(cart), [cart]);
+  const pricing = cart.length > 0 && !allQuoted(cart);
+  const cartProblem = cart.find((l) => l.quoteError)?.quoteError ?? null;
+
+  const billLines = useMemo(
+    () => (totals ? cart.map((l) => ({ netMinor: l.quote!.netMinor, taxRateBp: l.quote!.taxRateBp })) : []),
+    [cart, totals],
+  );
+
   // The latest cart, readable from event handlers without stale closures.
-  const cartRef = useRef<Line[]>(cart);
+  const cartRef = useRef<CartLine[]>(cart);
   cartRef.current = cart;
 
-  const add = useCallback(
-    (p: ProductWithStock, qty = 1) => {
-      const inCart = cartRef.current.find((l) => l.product.id === p.id)?.qty ?? 0;
-      if (p.trackStock && inCart + qty > p.stock) {
-        toast(`Only ${p.stock} of ${p.name} in stock`, "error");
+  /** Put a chosen item in the sale. The same item with the same choices becomes one line with a bigger quantity. */
+  const addLine = useCallback(
+    (item: PosItem, chosen: Chosen, quote: Quote | null = null) => {
+      if (item.trackStock && unitsInCart(cartRef.current, item.id) + chosen.qty > item.stock) {
+        toast(`Only ${item.stock} of ${item.name} in stock`, "error");
         return;
       }
+      const key = selectionKey(item.id, chosen.variantId, chosen.options, chosen.components);
       setCart((cur) => {
-        const i = cur.findIndex((l) => l.product.id === p.id);
+        const i = cur.findIndex((l) => l.key === key);
         const existing = i >= 0 ? cur[i] : undefined;
         if (existing) {
           const copy = [...cur];
-          copy[i] = { ...existing, qty: existing.qty + qty };
+          copy[i] = { ...existing, qty: existing.qty + chosen.qty };
           return copy;
         }
-        return [...cur, { product: p, qty, discountMinor: 0 }];
+        return [
+          ...cur,
+          {
+            key, item, variantId: chosen.variantId, options: chosen.options, components: chosen.components, qty: chosen.qty, discountMinor: 0,
+            quote, quoteFor: quote ? quoteSignature(chosen.qty, 0) : null, quoteError: null,
+          },
+        ];
       });
     },
     [toast],
   );
 
-  const onEnter = async () => {
+  /** One tap adds a plain item; an item with choices opens the selection sheet. */
+  const pick = useCallback(
+    (item: PosItem, variantId: string | null = null) => {
+      if (needsSelection(item) && !(variantId && item.optionGroups.length === 0 && !item.bundle)) {
+        setChoosingItem(item);
+        return;
+      }
+      addLine(item, { variantId, options: [], components: [], qty: 1 });
+      refocus();
+    },
+    [addLine, refocus],
+  );
+
+  const onEnter = () => {
     const text = query.trim();
     if (!text) return;
-    try {
-      const byCode = await api.findByBarcode(text);
-      if (byCode) {
-        add(byCode);
-        setQuery("");
-      } else if (results.length === 1 && results[0]) {
-        add(results[0]);
-        setQuery("");
-      } else if (results.length === 0) {
-        toast(`No product found for "${text}"`, "error");
-      }
-    } catch (e) {
-      toast((e as Error).message, "error");
+    const hit = findByCode(items, text);
+    if (hit) {
+      pick(hit.item, hit.variantId);
+      setQuery("");
+    } else if (shown.length === 1 && shown[0]) {
+      pick(shown[0]);
+      setQuery("");
+    } else if (shown.length === 0) {
+      toast(`No product found for "${text}"`, "error");
     }
   };
 
-  const setQty = (id: string, qty: number) => {
-    const line = cart.find((l) => l.product.id === id);
+  const setQty = (key: string, qty: number) => {
+    const line = cart.find((l) => l.key === key);
     if (!line) return;
-    if (qty > 0 && line.product.trackStock && qty > line.product.stock) {
-      toast(`Only ${line.product.stock} of ${line.product.name} in stock`, "error");
+    const others = unitsInCart(cart, line.item.id) - line.qty;
+    if (qty > 0 && line.item.trackStock && others + qty > line.item.stock) {
+      toast(`Only ${line.item.stock} of ${line.item.name} in stock`, "error");
       return;
     }
-    setCart((cur) =>
-      cur.flatMap((l) => (l.product.id !== id ? [l] : qty <= 0 ? [] : [{ ...l, qty }])),
-    );
+    setCart((cur) => cur.flatMap((l) => (l.key !== key ? [l] : qty <= 0 ? [] : [{ ...l, qty }])));
   };
 
-  const setDiscount = (id: string, text: string) => {
+  const setDiscount = (key: string, text: string) => {
     const minor = text.trim() === "" ? 0 : parseMoney(text);
     if (minor === null) return;
-    setCart((cur) =>
-      cur.map((l) => {
-        if (l.product.id !== id) return l;
-        const gross = Math.round(l.qty * l.product.priceMinor);
-        return { ...l, discountMinor: Math.min(minor, gross) };
-      }),
-    );
+    // The backend checks the discount against the price of the line (DISCOUNT_TOO_LARGE) and says so.
+    setCart((cur) => cur.map((l) => (l.key === key ? { ...l, discountMinor: minor } : l)));
   };
 
   const finish = async (payments: PaymentInput[], loyalty: { redeemPoints: number; walletMinor: number; onAccountMinor: number }) => {
     try {
       const { sale, receipt } = await api.checkout({
-        lines: cart.map((l) => ({
-          productId: l.product.id,
-          qty: l.qty,
-          discountMinor: l.discountMinor,
-        })),
+        lines: cart.map(toCheckoutLine),
         payments,
         ...(attemptId.current ? { requestId: attemptId.current } : {}),
         ...(customer ? { customerId: customer.id, redeemPoints: loyalty.redeemPoints, walletMinor: loyalty.walletMinor, onAccountMinor: loyalty.onAccountMinor } : {}),
@@ -202,32 +224,29 @@ export function Checkout({ onOpenShift }: { onOpenShift: () => void }) {
           }}
           aria-label="Scan barcode or search products"
         />
-        {results.length === 0 ? (
-          <p className="empty">
-            {query ? "No matching products." : "No products yet. Add some on the Products screen."}
-          </p>
-        ) : (
-          <div className="tiles">
-            {results.map((p) => {
-              const out = p.trackStock && p.stock <= 0;
-              return (
-                <button
-                  key={p.id}
-                  className={`tile${out ? " tile-out" : ""}`}
-                  onClick={() => {
-                    add(p);
-                    refocus();
-                  }}
-                >
-                  <span className="tile-name">{p.name}</span>
-                  <span className="tile-price">{money(p.priceMinor)}</span>
-                  <span className="tile-stock">
-                    {p.trackStock ? (out ? "Out of stock" : `${p.stock} in stock`) : "Service"}
-                  </span>
-                </button>
-              );
-            })}
+        {categoryChips.length > 0 && (
+          <div className="pos-cats" role="group" aria-label="Categories">
+            <button type="button" className={`pos-chip${categoryId === null ? " on" : ""}`} aria-pressed={categoryId === null} onClick={() => setCategoryId(null)}>
+              All
+            </button>
+            {categoryChips.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                className={`pos-chip${categoryId === c.id ? " on" : ""}`}
+                aria-pressed={categoryId === c.id}
+                onClick={() => setCategoryId(categoryId === c.id ? null : c.id)}
+              >
+                {c.parentId ? "› " : ""}
+                {c.name}
+              </button>
+            ))}
           </div>
+        )}
+        {catalog && shown.length === 0 ? (
+          <p className="empty">{query || categoryId ? "No matching items." : "Nothing to sell yet. Add items on the Menu and stock screen."}</p>
+        ) : (
+          <ItemList items={shown} money={money} disabled={!shiftOpen} onPick={(i) => pick(i)} />
         )}
       </section>
 
@@ -235,39 +254,35 @@ export function Checkout({ onOpenShift }: { onOpenShift: () => void }) {
         <h2>Current sale</h2>
         <CustomerBar
           customer={customer}
-          earnHint={customer && config ? pointsEarned(totals.subtotal - totals.discount, config.spendPerPointMinor) : 0}
+          earnHint={customer && config && totals ? pointsEarned(totals.subtotal - totals.discount, config.spendPerPointMinor) : 0}
           onChoose={() => setChoosing(true)}
           onClear={() => setCustomer(null)}
         />
         <div className="cart-lines">
           {cart.length === 0 && <p className="empty">Scan or tap a product to begin.</p>}
           {cart.map((l) => {
-            const t = lineTotals(l);
+            const q = l.quote;
+            const stale = l.quoteFor !== quoteSignature(l.qty, l.discountMinor);
+            const notes = describeLine(l);
             return (
-              <div className="cart-line" key={l.product.id}>
+              <div className="cart-line" key={l.key}>
                 <div className="cart-line-top">
-                  <span className="cart-name">{l.product.name}</span>
-                  <span className="cart-total">{money(t.total)}</span>
+                  <span className="cart-name">{l.item.name}</span>
+                  <span className="cart-total">{q && !stale ? money(q.totalMinor) : l.quoteError ? "—" : "…"}</span>
                 </div>
+                {notes.length > 0 && <ul className="cart-notes" aria-label={`Choices for ${l.item.name}`}>{notes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
+                {l.quoteError && <p className="error-text small" role="alert">{l.quoteError}</p>}
                 <div className="cart-line-bottom">
                   <div className="stepper">
-                    <button
-                      className="btn"
-                      aria-label={`Decrease ${l.product.name}`}
-                      onClick={() => setQty(l.product.id, l.qty - 1)}
-                    >
+                    <button className="btn" aria-label={`Decrease ${l.item.name}`} onClick={() => setQty(l.key, l.qty - 1)}>
                       −
                     </button>
                     <span className="qty">{l.qty}</span>
-                    <button
-                      className="btn"
-                      aria-label={`Increase ${l.product.name}`}
-                      onClick={() => setQty(l.product.id, l.qty + 1)}
-                    >
+                    <button className="btn" aria-label={`Increase ${l.item.name}`} onClick={() => setQty(l.key, l.qty + 1)}>
                       +
                     </button>
                   </div>
-                  <span className="muted">× {money(l.product.priceMinor)}</span>
+                  {q && !stale && <span className="muted">× {money(q.unitPriceMinor)}</span>}
                   {can("discount") && (
                     <label className="disc">
                       Disc
@@ -275,16 +290,12 @@ export function Checkout({ onOpenShift }: { onOpenShift: () => void }) {
                         inputMode="decimal"
                         defaultValue={l.discountMinor ? minorToInput(l.discountMinor) : ""}
                         placeholder="0.00"
-                        onBlur={(e) => setDiscount(l.product.id, e.target.value)}
-                        aria-label={`Discount for ${l.product.name}`}
+                        onBlur={(e) => setDiscount(l.key, e.target.value)}
+                        aria-label={`Discount for ${l.item.name}`}
                       />
                     </label>
                   )}
-                  <button
-                    className="btn btn-ghost"
-                    aria-label={`Remove ${l.product.name}`}
-                    onClick={() => setQty(l.product.id, 0)}
-                  >
+                  <button className="btn btn-ghost" aria-label={`Remove ${l.item.name}`} onClick={() => setQty(l.key, 0)}>
                     ✕
                   </button>
                 </div>
@@ -293,18 +304,19 @@ export function Checkout({ onOpenShift }: { onOpenShift: () => void }) {
           })}
         </div>
 
+        {cartProblem && cart.length > 0 && <p className="error-text" role="alert">{cartProblem}</p>}
         <dl className="totals">
           <div>
             <dt>Subtotal</dt>
-            <dd>{money(totals.subtotal)}</dd>
+            <dd>{totals ? money(totals.subtotal) : "…"}</dd>
           </div>
-          {totals.discount > 0 && (
+          {totals && totals.discount > 0 && (
             <div>
               <dt>Discount</dt>
               <dd>−{money(totals.discount)}</dd>
             </div>
           )}
-          {totals.tax > 0 && (
+          {totals && totals.tax > 0 && (
             <div>
               <dt>Tax</dt>
               <dd>{money(totals.tax)}</dd>
@@ -312,7 +324,7 @@ export function Checkout({ onOpenShift }: { onOpenShift: () => void }) {
           )}
           <div className="grand">
             <dt>Total</dt>
-            <dd>{money(totals.total)}</dd>
+            <dd>{totals ? money(totals.total) : "…"}</dd>
           </div>
         </dl>
 
@@ -329,13 +341,13 @@ export function Checkout({ onOpenShift }: { onOpenShift: () => void }) {
           </button>
           <button
             className="btn btn-primary btn-lg"
-            disabled={cart.length === 0 || !shiftOpen}
+            disabled={cart.length === 0 || !shiftOpen || totals === null}
             onClick={() => {
               attemptId.current = crypto.randomUUID();
               setPaying(true);
             }}
           >
-            Pay {cart.length > 0 ? money(totals.total) : ""}
+            {pricing ? "Pricing…" : `Pay ${totals && cart.length > 0 ? money(totals.total) : ""}`}
           </button>
         </div>
       </aside>
@@ -354,7 +366,24 @@ export function Checkout({ onOpenShift }: { onOpenShift: () => void }) {
         />
       )}
 
-      {paying && (
+      {choosingItem && (
+        <SelectionSheet
+          item={choosingItem}
+          money={money}
+          maxQty={choosingItem.trackStock ? Math.max(0, choosingItem.stock - unitsInCart(cart, choosingItem.id)) : null}
+          onClose={() => {
+            setChoosingItem(null);
+            refocus();
+          }}
+          onAdd={(chosen, quote) => {
+            addLine(choosingItem, chosen, quote);
+            setChoosingItem(null);
+            refocus();
+          }}
+        />
+      )}
+
+      {paying && totals && (
         <PayModal
           lines={billLines}
           extraMinor={0}

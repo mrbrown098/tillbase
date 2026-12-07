@@ -1,0 +1,210 @@
+/* The till's item list, category chips, selection sheet and cart notes. */
+.catalog {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.pos-cats {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  flex: none;
+}
+.pos-chip {
+  flex: none;
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pos-chip.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+.pos-chip:focus-visible,
+.choice:focus-visible,
+.tile:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.pos-list {
+  flex: 1;
+  min-height: 240px;
+  overflow-y: auto;
+  position: relative;
+}
+.pos-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  padding: 4px 0;
+}
+.pos-row .tile {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+.pos-row .tile-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pos-row .tile-price {
+  white-space: nowrap;
+}
+.pos-row .tile-stock {
+  margin-top: 0;
+  min-width: 96px;
+  text-align: right;
+}
+.tile:disabled {
+  cursor: not-allowed;
+}
+.tile-out .tile-stock {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+/* Selection sheet */
+.sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.sheet-group {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.sheet-group legend {
+  font-weight: 700;
+  padding: 0;
+  margin-bottom: 8px;
+}
+.rule {
+  font-weight: 500;
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin-left: 6px;
+}
+.rule-required {
+  color: var(--danger);
+}
+.rule-need {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--danger);
+}
+.choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+.choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-height: 56px;
+  padding: 10px 12px;
+  background: var(--panel);
+  color: var(--text);
+  border: 2px solid var(--line);
+  border-radius: var(--radius);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.choice.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.choice:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.choice-price {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.sheet-qty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-weight: 700;
+}
+.btn-big {
+  min-height: 56px;
+  min-width: 56px;
+  font-size: 1.1rem;
+}
+.sheet-quote {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  min-height: 72px;
+}
+.breakdown {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.breakdown li,
+.quote-total {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.quote-total {
+  margin: 0;
+  font-size: 1.2rem;
+}
+.hint {
+  margin: 0;
+  color: var(--muted);
+}
+.error-text {
+  margin: 0;
+  color: var(--danger);
+  font-weight: 600;
+}
+.sheet-actions {
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  gap: 10px;
+}
+.cart-notes {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+@media (max-width: 900px) {
+  .pos-list {
+    flex: none;
+    height: 60vh;
+  }
+}
+
+/* the window's close button is a finger target too */
+.sheet-modal-head .btn-ghost,
+.modal-head .btn-ghost { min-width: 44px; min-height: 44px; }
