@@ -79,7 +79,8 @@ describe("the business-day cut-off", () => {
         }
       }
     }
-  });
+    // About 150,000 Intl lookups: Windows runners need more than the default 5 seconds.
+  }, 60_000);
 });
 
 describe("daylight saving", () => {
