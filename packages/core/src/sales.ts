@@ -4,7 +4,7 @@ import { loadQuoteContext } from "./pricing/context.js";
 import { QuoteError, quote } from "./pricing/quote.js";
 import type { Db } from "./db.js";
 import type { CustomerSummary } from "./customers.js";
-import { allocateDiscount } from "./discount.js";
+import { allocateDiscount, splitByWeight } from "./discount.js";
 import { assertWithinCreditLimit, customerSummary, loyaltyConfig, plainAmount, pointsFor, postLedger, reverseSaleLedger } from "./customers.js";
 import { taxFor } from "./money.js";
 
@@ -32,6 +32,26 @@ export interface CartLine {
   variantId?: string | null;
   /** The options chosen (size, extras...). */
   options?: { groupId: string; valueId: string; qty?: number }[];
+  /** For a bundle (deal): which choice fills each part. A part left out gets its default. */
+  components?: { slotId: string; choiceId: string }[];
+}
+
+/** One part of a sold bundle line, as it was at the time of sale. */
+export interface SaleItemComponent {
+  id: string;
+  slotName: string;
+  productId: string;
+  variantId: string | null;
+  name: string;
+  variantName: string | null;
+  /** How many one bundle contains, and how many the whole line used. */
+  qtyPerUnit: number;
+  qty: number;
+  upchargeMinor: number;
+  /** This part's share of the line's net amount and tax (they add up to the line's), and its cost of goods. */
+  netMinor: number;
+  taxMinor: number;
+  cogsMinor: number;
 }
 
 /** One chosen option as it was when the sale was made. */
@@ -113,6 +133,8 @@ export interface SaleItem {
   variantId: string | null;
   variantName: string | null;
   options: SaleItemOption[];
+  /** What a bundle line was made of. Empty for any other line. */
+  components: SaleItemComponent[];
   /** Null for sales made before prices were worked out on the server. */
   pricing: SalePricing | null;
 }
@@ -242,7 +264,7 @@ export class SaleService {
         if (p.kind !== "product") throw new Error(`${p.name} is an ingredient and cannot be sold`);
 
         // The price is worked out here from the catalogue: base or variant price, then the chosen options.
-        const q = quote(loadQuoteContext(this.db, p.id)!, { variantId: line.variantId ?? null, qty: line.qty, selections: line.options ?? [], discount: null });
+        const q = quote(loadQuoteContext(this.db, p.id)!, { variantId: line.variantId ?? null, qty: line.qty, selections: line.options ?? [], components: line.components ?? [], discount: null });
         if (line.unitPriceMinor !== undefined && line.unitPriceMinor !== q.unitPriceMinor) {
           throw new QuoteError([{ code: "PRICE_MISMATCH", message: `The price of ${p.name} is not what the screen showed. Refresh the item and try again` }]);
         }
@@ -279,26 +301,28 @@ export class SaleService {
           avgCost: number;
           qty: number;
         }[];
-        const baseUses: Use[] =
-          recipe.length > 0
-            ? recipe.map((r) => ({
-                productId: r.id,
-                name: r.name,
-                unit: r.unit,
-                qty: r.qty * line.qty,
-                avgCost: r.avgCost,
-                track: r.track === 1,
-              }))
-            : [
-                {
-                  productId: p.id,
-                  name: p.name,
-                  unit: p.unit,
-                  qty: line.qty,
-                  avgCost: p.avg_cost,
-                  track: p.track_stock === 1,
-                },
-              ];
+        const usesOf = (prod: { id: string; name: string; unit: string; avg_cost: number; track_stock: number }, qty: number): Use[] => {
+          const rec = getRecipe.all(prod.id) as { id: string; name: string; unit: string; track: number; avgCost: number; qty: number }[];
+          return rec.length > 0
+            ? rec.map((r) => ({ productId: r.id, name: r.name, unit: r.unit, qty: r.qty * qty, avgCost: r.avgCost, track: r.track === 1 }))
+            : [{ productId: prod.id, name: prod.name, unit: prod.unit, qty, avgCost: prod.avg_cost, track: prod.track_stock === 1 }];
+        };
+        const merge = (list: Use[]): Use[] => {
+          const by = new Map<string, Use>();
+          for (const u of list) {
+            const cur = by.get(u.productId);
+            if (cur) cur.qty += u.qty;
+            else by.set(u.productId, { ...u });
+          }
+          return [...by.values()];
+        };
+        // A deal uses what its chosen parts use (each part its own recipe), never the deal item itself.
+        const parts = q.components.map((c) => {
+          const cp = getProduct.get(c.productId) as ProductRow;
+          const partUses = usesOf(cp, c.qtyPerUnit * line.qty);
+          return { c, uses: partUses, cogs: partUses.reduce((sum, u) => sum + Math.round(u.qty * u.avgCost), 0) };
+        });
+        const baseUses: Use[] = parts.length > 0 ? merge(parts.flatMap((x) => x.uses)) : usesOf(p, line.qty);
 
         const variant = line.variantId ? loadQuoteContext(this.db, p.id)!.variants.find((v) => v.id === line.variantId) ?? null : null;
         const chosen: SaleItemOption[] = [];
@@ -325,7 +349,7 @@ export class SaleService {
         const cogs = uses.reduce((sum, u) => sum + Math.round(u.qty * u.avgCost), 0);
         const label = `${p.name}${variant ? ` (${variant.name})` : ""}${chosen.length > 0 ? ` + ${chosen.map((c) => (c.qty > 1 ? `${c.name} x ${c.qty}` : c.name)).join(", ")}` : ""}`;
         const pricing: SalePricing = { unitBaseMinor: q.unitBaseMinor, optionsPerUnitMinor: q.optionsPerUnitMinor, quotedUnitPriceMinor: q.unitPriceMinor, soldUnitPriceMinor: unit, override };
-        return { p, qty: line.qty, unit, gross, lineDiscount, lineTax: 0, total: 0, uses, cogs, variant, chosen, label, pricing };
+        return { p, qty: line.qty, unit, gross, lineDiscount, lineTax: 0, total: 0, uses, cogs, variant, chosen, label, pricing, parts };
       });
 
       // Customer, points and wallet. The points discount comes off the food lines only, shared out in
@@ -486,6 +510,19 @@ export class SaleService {
           JSON.stringify(x.chosen),
           JSON.stringify(x.pricing),
         );
+        if (x.parts.length > 0) {
+          // Share the line's net amount and tax over its parts by what each would sell for on its own.
+          const weights = x.parts.map((pt) => Math.round(pt.c.listPriceMinor * pt.c.qtyPerUnit * x.qty));
+          const netShares = splitByWeight(weights, x.gross - x.lineDiscount);
+          const taxShares = splitByWeight(weights, x.lineTax);
+          const insPart = this.db.prepare(
+            `INSERT INTO sale_item_components (id, sale_item_id, seq, slot_id, slot_name, product_id, variant_id, name, variant_name, qty_per_unit, qty, upcharge_minor, net_minor, tax_minor, cogs_minor)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          );
+          x.parts.forEach((pt, i) => {
+            insPart.run(randomUUID(), itemId, i, pt.c.slotId, pt.c.slotName, pt.c.productId, pt.c.variantId, pt.c.name, pt.c.variantName, pt.c.qtyPerUnit, pt.c.qtyPerUnit * x.qty, pt.c.upchargeMinor, netShares[i]!, taxShares[i]!, pt.cogs);
+          });
+        }
         for (const u of x.uses) {
           if (u.track) {
             insMove.run(randomUUID(), u.productId, -u.qty, saleId, now, -Math.round(u.qty * u.avgCost), itemId);
@@ -584,9 +621,22 @@ export class SaleService {
         variantId: (r.variant_id as string | null | undefined) ?? null,
         variantName: (r.variant_name as string | null | undefined) ?? null,
         options: parseJson<SaleItemOption[]>(r.options_json as string | undefined, []),
+        components: [],
         pricing: parseJson<SalePricing | null>(r.pricing_json as string | null | undefined, null),
       }),
     );
+    const parts = this.db
+      .prepare(
+        `SELECT c.* FROM sale_item_components c JOIN sale_items i ON i.id = c.sale_item_id WHERE i.sale_id = ? ORDER BY i.rowid, c.seq`,
+      )
+      .all(saleId) as Record<string, unknown>[];
+    for (const c of parts) {
+      items.find((i) => i.id === c.sale_item_id)?.components.push({
+        id: c.id as string, slotName: c.slot_name as string, productId: c.product_id as string, variantId: (c.variant_id as string | null) ?? null,
+        name: c.name as string, variantName: (c.variant_name as string | null) ?? null, qtyPerUnit: c.qty_per_unit as number, qty: c.qty as number,
+        upchargeMinor: c.upcharge_minor as number, netMinor: c.net_minor as number, taxMinor: c.tax_minor as number, cogsMinor: c.cogs_minor as number,
+      });
+    }
     const payments = (
       this.db
         .prepare("SELECT * FROM payments WHERE sale_id = ? ORDER BY rowid")

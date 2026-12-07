@@ -8,6 +8,7 @@ import {
   searchItems,
   quoteLine,
   OptionService,
+  BundleService,
   PriceToolsService,
   TemplateService,
   VariantService,
@@ -131,6 +132,7 @@ export function createHandlers(
   const categoriesCat = new CategoryService(db);
   const optionsCat = new OptionService(db);
   const variantsCat = new VariantService(db);
+  const bundles = new BundleService(db);
   const itemsCat = new ItemCatalogService(db);
   const templatesCat = new TemplateService(db);
   const priceTools = new PriceToolsService(db);
@@ -439,8 +441,30 @@ export function createHandlers(
         variantId: typeof input.variantId === "string" ? input.variantId : null,
         qty: input.qty,
         selections: Array.isArray(input.selections) ? input.selections.map((x) => ({ groupId: x.groupId, valueId: x.valueId, ...(x.qty !== undefined ? { qty: x.qty } : {}) })) : [],
+        components: Array.isArray(input.components) ? input.components.map((c) => ({ slotId: c.slotId, choiceId: c.choiceId })) : [],
         discount: input.discount ?? null,
       });
+    },
+    async getBundle(productId) {
+      authorize("sell");
+      return bundles.get(productId) ?? null;
+    },
+    async saveBundle(productId, input) {
+      const user = authorize("products.manage");
+      return db.transaction(() => {
+        const before = bundles.get(productId) ?? null;
+        const after = bundles.save(productId, input);
+        note(user, { action: "catalog.bundle", entity: "product", entityId: productId, summary: `${before ? "Changed" : "Made"} deal ${products.get(productId)?.name ?? productId}`, detail: { before, after } });
+        return after;
+      })();
+    },
+    async clearBundle(productId) {
+      const user = authorize("products.manage");
+      db.transaction(() => {
+        const before = bundles.get(productId) ?? null;
+        bundles.clear(productId);
+        note(user, { action: "catalog.bundle", entity: "product", entityId: productId, summary: `Stopped selling ${products.get(productId)?.name ?? productId} as a deal`, detail: { before, after: null } });
+      })();
     },
     async posCatalog() {
       authorize("sell");

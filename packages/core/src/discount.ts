@@ -53,3 +53,24 @@ export function totalsAfterDiscount(
   });
   return { discountMinor, taxMinor: tax, totalMinor: net + tax, shares };
 }
+
+/**
+ * Share `amountMinor` over parts in proportion to `weights` (largest remainder, ties to the earlier part), so the
+ * shares always add up to the amount exactly. When every weight is 0 the parts share it equally.
+ */
+export function splitByWeight(weights: number[], amountMinor: number): number[] {
+  if (!Number.isInteger(amountMinor) || amountMinor < 0) throw new Error("An amount to share must be a whole number of 0 or more");
+  if (weights.length === 0) return [];
+  let w = weights.map((x) => (x > 0 ? x : 0));
+  if (w.every((x) => x === 0)) w = w.map(() => 1);
+  const total = w.reduce((a, b) => a + b, 0);
+  const base = w.map((x) => Math.floor((x * amountMinor) / total));
+  let left = amountMinor - base.reduce((a, b) => a + b, 0);
+  const order = w.map((x, i) => ({ i, rem: (x * amountMinor) % total })).sort((a, b) => b.rem - a.rem || a.i - b.i);
+  for (const { i } of order) {
+    if (left <= 0) break;
+    base[i]! += 1;
+    left -= 1;
+  }
+  return base;
+}

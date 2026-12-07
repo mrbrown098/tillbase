@@ -45,7 +45,12 @@ export interface PosItem {
   variants: PosVariant[];
   /** The groups that apply (the item's own, then its category's), archived groups and values left out. */
   optionGroups: PosOptionGroup[];
+  /** For a bundle (deal): its slots and choices. Null for an ordinary item. Pick with `components` in quoteItem/checkout. */
+  bundle: PosBundle | null;
 }
+export interface PosBundleChoice { id: string; productId: string; variantId: string | null; name: string; upchargeMinor: number; isDefault: boolean; available: boolean }
+export interface PosBundleSlot { id: string; name: string; qty: number; choices: PosBundleChoice[] }
+export interface PosBundle { slots: PosBundleSlot[] }
 export interface PosCategory { id: string; name: string; parentId: string | null; sort: number }
 export interface PosCatalog { generatedAt: string; categories: PosCategory[]; items: PosItem[] }
 
@@ -79,6 +84,27 @@ export function loadPosCatalog(db: Db): PosCatalog {
     variants.set(v.product_id, list);
   }
 
+  // Bundles: one query for every slot and choice. A choice is available when its component can be sold now.
+  const bundleSlots = new Map<string, PosBundleSlot[]>();
+  const slotById = new Map<string, PosBundleSlot>();
+  for (const sl of db.prepare("SELECT id, bundle_id, name, qty FROM bundle_slots ORDER BY bundle_id, sort, rowid").all() as { id: string; bundle_id: string; name: string; qty: number }[]) {
+    const slot: PosBundleSlot = { id: sl.id, name: sl.name, qty: sl.qty, choices: [] };
+    slotById.set(sl.id, slot);
+    bundleSlots.set(sl.bundle_id, [...(bundleSlots.get(sl.bundle_id) ?? []), slot]);
+  }
+  for (const c of db
+    .prepare(
+      `SELECT c.id, c.slot_id, c.product_id, c.variant_id, c.upcharge_minor, c.is_default, p.name AS pname, p.active AS pactive, p.available AS pavail, v.name AS vname, v.active AS vactive, v.available AS vavail
+         FROM bundle_choices c JOIN products p ON p.id = c.product_id LEFT JOIN variants v ON v.id = c.variant_id ORDER BY c.slot_id, c.sort, c.rowid`,
+    )
+    .all() as { id: string; slot_id: string; product_id: string; variant_id: string | null; upcharge_minor: number; is_default: number; pname: string; pactive: number; pavail: number; vname: string | null; vactive: number | null; vavail: number | null }[]) {
+    slotById.get(c.slot_id)?.choices.push({
+      id: c.id, productId: c.product_id, variantId: c.variant_id, name: c.vname ? `${c.pname} (${c.vname})` : c.pname,
+      upchargeMinor: c.upcharge_minor, isDefault: c.is_default === 1,
+      available: c.pactive === 1 && c.pavail === 1 && (c.variant_id === null || (c.vactive === 1 && c.vavail === 1)),
+    });
+  }
+
   const chainCache = new Map<string, string[]>();
   const categoryGroups = (categoryId: string): string[] => {
     const hit = chainCache.get(categoryId);
@@ -105,6 +131,7 @@ export function loadPosCatalog(db: Db): PosCatalog {
       id: p.id, name: p.name, categoryId: p.category_id, sellType: p.sell_type, unit: p.unit, sku: p.sku, barcode: p.barcode,
       priceMinor: p.price_minor, taxRateBp: p.tax_rate_bp, available: b(p.available), trackStock: b(p.track_stock), stock: stock.get(p.id) ?? 0,
       hasVariants: b(p.has_variants), variants: variants.get(p.id) ?? [], optionGroups,
+      bundle: bundleSlots.has(p.id) ? { slots: bundleSlots.get(p.id)! } : null,
     };
   });
   return { generatedAt: new Date().toISOString(), categories: cats.map((c) => ({ id: c.id, name: c.name, parentId: c.parent_id, sort: c.sort })), items };
