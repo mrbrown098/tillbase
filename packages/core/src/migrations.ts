@@ -798,6 +798,22 @@ export const migrations: Migration[] = [
       );
     `,
   },
+  {
+    version: 16,
+    sql: `
+      -- An option value may use stock when it is sold. ingredient_id is the explicit link (NULL = consumes nothing).
+      --   add:     uses ingredient_qty more of ingredient_id, per unit sold and per time the value is chosen.
+      --   remove:  uses ingredient_qty less of ingredient_id than the item normally uses (never below zero).
+      --   replace: uses replaces_qty less of replaces_id and ingredient_qty more of ingredient_id.
+      -- Existing values keep consuming nothing.
+      ALTER TABLE option_values ADD COLUMN ingredient_id TEXT REFERENCES products(id);
+      ALTER TABLE option_values ADD COLUMN ingredient_qty REAL NOT NULL DEFAULT 0;
+      ALTER TABLE option_values ADD COLUMN ingredient_mode TEXT NOT NULL DEFAULT 'add' CHECK (ingredient_mode IN ('add', 'replace', 'remove'));
+      ALTER TABLE option_values ADD COLUMN replaces_id TEXT REFERENCES products(id);
+      ALTER TABLE option_values ADD COLUMN replaces_qty REAL NOT NULL DEFAULT 0;
+      CREATE INDEX idx_option_values_ingredient ON option_values(ingredient_id);
+    `,
+  },
 ];
 
 /** Apply any migrations that have not run yet. Safe to call on every start. */

@@ -12,3 +12,4 @@ export { axisKey, normaliseAxes } from "./util.js";
 export * from "./csv.js";
 export * from "./pos.js";
 export * from "./lookup.js";
+export * from "./consumption.js";
