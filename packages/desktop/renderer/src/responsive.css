@@ -1,0 +1,221 @@
+/* Shared responsive base. Loaded after styles.css.
+   The desktop window never goes below 1024px; the narrow rules are for small windows, touch screens and the
+   owner portal that reuses these components. */
+
+/* The selected "Menu items" style tab and other selected pills use the brand teal, not a separate blue. */
+.seg button.on,
+.presets .btn.on {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.seg button:focus-visible,
+.tabs-inline button:focus-visible,
+.nav-toggle:focus-visible,
+.btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The top bar and backdrop only exist on narrow windows. */
+.topbar,
+.rail-backdrop {
+  display: none;
+}
+
+/* Touch size: at least 44px tall on touch screens and on narrow windows. */
+@media (pointer: coarse), (max-width: 900px) {
+  .btn,
+  .nav,
+  .seg button,
+  .tabs-inline button,
+  .presets .btn,
+  select,
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]) {
+    min-height: 44px;
+  }
+  label:has(> input[type="checkbox"]),
+  label:has(> input[type="radio"]) {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  input[type="checkbox"],
+  input[type="radio"] {
+    width: 22px;
+    height: 22px;
+  }
+}
+
+/* Under 900px the sidebar becomes a drawer opened from a "Menu" button. */
+@media (max-width: 900px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rail {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(300px, 86vw);
+    z-index: 30;
+    transform: translateX(-100%);
+    visibility: hidden; /* out of the tab order while closed */
+    transition: transform 0.18s ease, visibility 0s linear 0.18s;
+  }
+  .rail.open {
+    transform: none;
+    visibility: visible;
+    transition: transform 0.18s ease;
+  }
+  .rail-backdrop.open {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(10, 15, 20, 0.5);
+    z-index: 20;
+    border: 0;
+    padding: 0;
+  }
+  .topbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    padding: 8px 12px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+  }
+  .topbar strong {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rail,
+  .rail.open {
+    transition: none;
+  }
+}
+
+/* One column forms on small windows, including inside dialogs. */
+@media (max-width: 480px) {
+  .form-grid,
+  .modal .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .form-grid .span2 {
+    grid-column: auto;
+  }
+  .modal {
+    padding: 16px;
+  }
+  .modal .row {
+    flex-wrap: wrap;
+  }
+  .page-head {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .page-actions,
+  .presets {
+    flex-wrap: wrap;
+  }
+  .page-actions .btn {
+    flex: 1 1 auto;
+  }
+}
+
+/* Tables become one card per row under 600px. Cells get their column name from data-label (see responsive.ts). */
+@media (max-width: 600px) {
+  .table,
+  .table tbody,
+  .table tr,
+  .table td {
+    display: block;
+    width: 100%;
+  }
+  .table {
+    background: none;
+    border: 0;
+  }
+  .table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .table tr {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    margin-bottom: 10px;
+    padding: 4px 12px;
+  }
+  .table td {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line);
+    text-align: right;
+    overflow-wrap: anywhere;
+  }
+  .table td:last-child {
+    border-bottom: 0;
+  }
+  .table td[data-label]::before {
+    content: attr(data-label);
+    flex: none;
+    max-width: 45%;
+    font-size: 0.8rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    text-align: left;
+  }
+  .table td:not([data-label]) {
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+}
+
+/* The till stacks the product list above the sale on narrow windows. */
+@media (max-width: 900px) {
+  .checkout {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+  .catalog {
+    overflow: visible;
+  }
+  .cart {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  .cart-lines {
+    max-height: 40vh;
+  }
+}
+
+/* Toolbars (search, filters, actions) wrap instead of running off the screen. */
+@media (max-width: 900px) {
+  .row,
+  .page-head,
+  .page-actions,
+  .tabs-inline {
+    flex-wrap: wrap;
+  }
+  .row > input:not([type="checkbox"]):not([type="radio"]),
+  .row > .field {
+    flex: 1 1 200px;
+    min-width: 0;
+  }
+  .seg {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+}

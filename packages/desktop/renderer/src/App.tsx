@@ -107,6 +107,8 @@ function Shell() {
   const firstTab = can("reports.view") ? "home" : "checkout";
   const [tab, setTab] = useState(firstTab);
   const [changingPin, setChangingPin] = useState(false);
+  // On narrow windows the sidebar is a drawer; this is whether it is open.
+  const [navOpen, setNavOpen] = useState(false);
 
   // Lock the till when nobody has touched it for a while.
   useEffect(() => {
@@ -141,13 +143,27 @@ function Shell() {
     .filter((g) => g.tabs.length > 0);
   const active = shown.some((g) => g.tabs.some((t) => t.id === tab)) ? tab : firstTab;
 
+  useEffect(() => {
+    if (!navOpen) return;
+    const close = (e: KeyboardEvent) => e.key === "Escape" && setNavOpen(false);
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [navOpen]);
+
   const signOut = async () => {
     setSession(await api.logout());
   };
 
   return (
     <div className="shell">
-      <nav className="rail" aria-label="Main">
+      <button
+        type="button"
+        className={`rail-backdrop${navOpen ? " open" : ""}`}
+        aria-label="Close menu"
+        tabIndex={-1}
+        onClick={() => setNavOpen(false)}
+      />
+      <nav className={`rail${navOpen ? " open" : ""}`} id="main-rail" aria-label="Main">
         <div className="brand">
           <ShopLogo size={36} />
           <div className="brand-text">
@@ -166,7 +182,10 @@ function Shell() {
                   key={t.id}
                   className={`nav${active === t.id ? " active" : ""}`}
                   aria-current={active === t.id ? "page" : undefined}
-                  onClick={() => setTab(t.id)}
+                  onClick={() => {
+                    setTab(t.id);
+                    setNavOpen(false);
+                  }}
                 >
                   <Icon d={t.icon} />
                   <span>{t.label}</span>
@@ -197,6 +216,18 @@ function Shell() {
         </div>
       </nav>
       <main className="main">
+        <div className="topbar">
+          <button
+            type="button"
+            className="btn nav-toggle"
+            aria-expanded={navOpen}
+            aria-controls="main-rail"
+            onClick={() => setNavOpen((o) => !o)}
+          >
+            Menu
+          </button>
+          <strong>{settings.storeName}</strong>
+        </div>
         {active === "home" && <Home go={setTab} />}
         {active === "checkout" && <Checkout onOpenShift={() => setTab("shift")} />}
         {active === "orders" && <Orders onOpenShift={() => setTab("shift")} />}
