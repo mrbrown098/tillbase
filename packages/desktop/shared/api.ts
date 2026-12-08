@@ -1,5 +1,6 @@
 import type {
   OwnerViewStatus,
+  VariantStockView,
   AvailabilityRule,
   AvailabilityRuleInput,
   AvailabilityTarget,

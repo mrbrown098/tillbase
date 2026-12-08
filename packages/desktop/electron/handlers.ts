@@ -274,10 +274,11 @@ export function createHandlers(
     if (!p) throw new Error("Product not found");
     return { ...p, stock: inventory.stockOf(id) };
   };
-  const variantState = (v: { id: string; available: number; sold_out_on: string | null }, productId = ""): { available: boolean; unavailableReason: string | null } => {
+  const variantState = (v: { id: string; available: number; sold_out_on: string | null }, productId = ""): { available: boolean; unavailableReason: string | null; stock: number | null } => {
     const owner = productId || (db.prepare("SELECT product_id FROM variants WHERE id = ?").get(v.id) as { product_id: string }).product_id;
     const why = unavailableReason({ available: v.available === 1, soldOutOn: v.sold_out_on, rules: rulesFor(db, owner).variant.get(v.id) ?? [] }, new Date(now()));
-    return { available: why === null, unavailableReason: why };
+    const vs = db.prepare("SELECT p.variant_stock AS on1, (SELECT COALESCE(SUM(qty_delta), 0) FROM stock_movements WHERE variant_id = ?) AS q FROM products p WHERE p.id = ?").get(v.id, owner) as { on1: number; q: number };
+    return { available: why === null, unavailableReason: why, stock: vs.on1 === 1 ? Math.round(vs.q * 1e6) / 1e6 : null };
   };
   const match = (m: ReturnType<typeof lookupCode> & object): ItemMatch => {
     const v = m.variantId ? (db.prepare("SELECT id, name, sku, barcode, price_minor, available, sold_out_on FROM variants WHERE id = ?").get(m.variantId) as { id: string; name: string; sku: string | null; barcode: string | null; price_minor: number; available: number; sold_out_on: string | null }) : null;

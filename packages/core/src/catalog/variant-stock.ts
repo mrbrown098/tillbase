@@ -26,9 +26,9 @@ const tidy = (n: number): number => Math.round(n * 1e6) / 1e6;
 export class VariantStockService {
   constructor(private readonly db: Db) {}
 
-  private product(productId: string): { id: string; name: string; track: number; on: number; hasVariants: number } {
-    const p = this.db.prepare("SELECT id, name, track_stock AS track, variant_stock AS on, has_variants AS hasVariants FROM products WHERE id = ? AND kind = 'product' AND is_system = 0").get(productId) as
-      { id: string; name: string; track: number; on: number; hasVariants: number } | undefined;
+  private product(productId: string): { id: string; name: string; track: number; isOn: number; hasVariants: number } {
+    const p = this.db.prepare("SELECT id, name, track_stock AS track, variant_stock AS isOn, has_variants AS hasVariants FROM products WHERE id = ?").get(productId) as
+      { id: string; name: string; track: number; isOn: number; hasVariants: number } | undefined;
     if (!p) throw new Error("Item not found");
     return p;
   }
@@ -38,13 +38,13 @@ export class VariantStockService {
     const rows = this.db.prepare("SELECT variant_id AS v, SUM(qty_delta) AS q FROM stock_movements WHERE product_id = ? GROUP BY variant_id").all(productId) as { v: string | null; q: number }[];
     const by = new Map(rows.map((r) => [r.v, tidy(r.q)]));
     const variants = (this.db.prepare("SELECT id, name FROM variants WHERE product_id = ? ORDER BY sort, rowid").all(productId) as { id: string; name: string }[]).map((v) => ({ ...v, stock: by.get(v.id) ?? 0 }));
-    return { on: p.on === 1, total: tidy(rows.reduce((a, r) => a + r.q, 0)), unassigned: p.on === 1 ? by.get(null) ?? 0 : 0, variants };
+    return { on: p.isOn === 1, total: tidy(rows.reduce((a, r) => a + r.q, 0)), unassigned: p.isOn === 1 ? by.get(null) ?? 0 : 0, variants };
   }
 
   /** Check that a movement for this item names a version exactly when the item keeps stock per version. */
   assertTarget(productId: string, variantId: string | null | undefined): string | null {
     const p = this.product(productId);
-    if (p.on === 1) {
+    if (p.isOn === 1) {
       if (!variantId) throw new Error(`Choose which version of ${p.name} this is for`);
     } else if (variantId) {
       throw new Error(`${p.name} does not keep stock per version`);
@@ -57,7 +57,7 @@ export class VariantStockService {
   enable(productId: string, allocations: { variantId: string; qty: number }[]): VariantStockView {
     return this.db.transaction(() => {
       const p = this.product(productId);
-      if (p.on === 1) throw new Error(`${p.name} already keeps stock per version`);
+      if (p.isOn === 1) throw new Error(`${p.name} already keeps stock per version`);
       if (p.track !== 1) throw new Error(`${p.name} does not track stock`);
       if (p.hasVariants !== 1) throw new Error(`${p.name} has no versions`);
       if (this.db.prepare("SELECT 1 FROM recipe_items WHERE product_id = ?").get(productId)) throw new Error(`${p.name} is made from a recipe, so its stock is in its ingredients`);
@@ -82,7 +82,7 @@ export class VariantStockService {
   disable(productId: string): VariantStockView {
     return this.db.transaction(() => {
       const p = this.product(productId);
-      if (p.on !== 1) throw new Error(`${p.name} does not keep stock per version`);
+      if (p.isOn !== 1) throw new Error(`${p.name} does not keep stock per version`);
       const v = this.get(productId);
       for (const x of v.variants) if (Math.abs(x.stock) > 1e-12) this.transfer(productId, x.id, [{ variantId: null as never, qty: x.stock }]);
       this.db.prepare("UPDATE products SET variant_stock = 0, updated_at = ? WHERE id = ?").run(nowIso(), productId);

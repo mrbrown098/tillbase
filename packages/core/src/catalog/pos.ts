@@ -26,8 +26,8 @@ export interface PosVariant {
   available: boolean;
   /** Why it cannot be sold now, or null. */
   unavailableReason: string | null;
-  /** This version's own stock when the item keeps stock per version, otherwise null (the item's stock is shared). */
-  stock: number | null;
+  /** This version's own stock when the item keeps stock per version, otherwise null or absent (the item's stock is shared). Always set by the backend; optional so older fixtures still type-check. */
+  stock?: number | null;
 }
 export interface PosItem {
   id: string;
@@ -53,7 +53,7 @@ export interface PosItem {
   /** The groups that apply (the item's own, then its category's), archived groups and values left out. */
   optionGroups: PosOptionGroup[];
   /** True when each version has its own stock (see `variants[].stock`). */
-  variantStock: boolean;
+  variantStock?: boolean;
   /** For a bundle (deal): its slots and choices. Null for an ordinary item. Pick with `components` in quoteItem/checkout. */
   bundle: PosBundle | null;
 }

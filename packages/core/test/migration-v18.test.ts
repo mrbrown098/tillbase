@@ -7,7 +7,8 @@ import { loadPosCatalog, migrate, migrations, type Db } from "../src/index.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const TABLES = ["sales", "sale_items", "payments", "refunds", "refund_items", "stock_movements", "audit_log", "shifts", "users", "option_groups"];
-const all = (db: Db, t: string) => db.prepare(`SELECT * FROM ${t} ORDER BY rowid`).all();
+// Later migrations add columns (stock_movements.variant_id); what matters here is that the rows this migration must keep are unchanged.
+const all = (db: Db, t: string) => (db.prepare(`SELECT * FROM ${t} ORDER BY rowid`).all() as Record<string, unknown>[]).map((r) => { if (t === "stock_movements") { const { variant_id: _v, ...rest } = r; return rest; } return r; });
 
 describe("migration v18 (availability) on a version 15 database", () => {
   it("keeps every existing row, and nothing is sold out or scheduled afterwards", () => {
