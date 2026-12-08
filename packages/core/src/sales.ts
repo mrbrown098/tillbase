@@ -200,6 +200,9 @@ interface Use {
   qty: number;
   avgCost: number;
   track: boolean;
+  /** The version this stock comes out of, for an item that keeps stock per version. */
+  variantId?: string | null;
+  variantName?: string | null;
 }
 
 const fmtQty = (n: number): string => String(Math.round(n * 1000) / 1000);
@@ -239,7 +242,7 @@ export class SaleService {
       let tax = 0;
 
       const getProduct = this.db.prepare(
-        `SELECT id, name, kind, unit, price_minor, tax_rate_bp, track_stock, avg_cost, active, is_system
+        `SELECT id, name, kind, unit, price_minor, tax_rate_bp, track_stock, avg_cost, active, is_system, variant_stock
            FROM products WHERE id = ?`,
       );
       const getRecipe = this.db.prepare(
@@ -249,12 +252,13 @@ export class SaleService {
           WHERE ri.product_id = ?`,
       );
       const stockOf = this.db.prepare(
-        "SELECT COALESCE(SUM(qty_delta), 0) AS q FROM stock_movements WHERE product_id = ?",
+        "SELECT COALESCE(SUM(qty_delta), 0) AS q FROM stock_movements WHERE product_id = ? AND variant_id IS ?",
       );
+      const variantNameOf = this.db.prepare("SELECT name FROM variants WHERE id = ?");
 
       // Total needed per stock item across the whole cart, so two lines that
       // both use the same chicken are checked together.
-      const needs = new Map<string, { name: string; unit: string; qty: number }>();
+      const needs = new Map<string, { productId: string; variantId: string | null; name: string; unit: string; qty: number }>();
 
       const priced = input.lines.map((line) => {
         if (!(line.qty > 0) || !Number.isFinite(line.qty)) {
@@ -303,28 +307,29 @@ export class SaleService {
           avgCost: number;
           qty: number;
         }[];
-        const usesOf = (prod: { id: string; name: string; unit: string; avg_cost: number; track_stock: number }, qty: number): Use[] => {
+        const usesOf = (prod: { id: string; name: string; unit: string; avg_cost: number; track_stock: number; variant_stock?: number }, qty: number, variantId: string | null = null): Use[] => {
           const rec = getRecipe.all(prod.id) as { id: string; name: string; unit: string; track: number; avgCost: number; qty: number }[];
           return rec.length > 0
             ? rec.map((r) => ({ productId: r.id, name: r.name, unit: r.unit, qty: r.qty * qty, avgCost: r.avgCost, track: r.track === 1 }))
-            : [{ productId: prod.id, name: prod.name, unit: prod.unit, qty, avgCost: prod.avg_cost, track: prod.track_stock === 1 }];
+            : [{ productId: prod.id, name: prod.name, unit: prod.unit, qty, avgCost: prod.avg_cost, track: prod.track_stock === 1, ...(prod.variant_stock === 1 && variantId ? { variantId, variantName: (variantNameOf.get(variantId) as { name: string } | undefined)?.name ?? null } : {}) }];
         };
         const merge = (list: Use[]): Use[] => {
           const by = new Map<string, Use>();
           for (const u of list) {
-            const cur = by.get(u.productId);
+            const k = `${u.productId}|${u.variantId ?? ""}`;
+            const cur = by.get(k);
             if (cur) cur.qty += u.qty;
-            else by.set(u.productId, { ...u });
+            else by.set(k, { ...u });
           }
           return [...by.values()];
         };
         // A deal uses what its chosen parts use (each part its own recipe), never the deal item itself.
         const parts = q.components.map((c) => {
           const cp = getProduct.get(c.productId) as ProductRow;
-          const partUses = usesOf(cp, c.qtyPerUnit * line.qty);
+          const partUses = usesOf(cp, c.qtyPerUnit * line.qty, c.variantId);
           return { c, uses: partUses, cogs: partUses.reduce((sum, u) => sum + Math.round(u.qty * u.avgCost), 0) };
         });
-        const baseUses: Use[] = parts.length > 0 ? merge(parts.flatMap((x) => x.uses)) : usesOf(p, line.qty);
+        const baseUses: Use[] = parts.length > 0 ? merge(parts.flatMap((x) => x.uses)) : usesOf(p, line.qty, line.variantId ?? null);
 
         const variant = line.variantId ? loadQuoteContext(this.db, p.id, this.clock(), { ignoreAvailability: input.trustedPrices === true })!.variants.find((v) => v.id === line.variantId) ?? null : null;
         const chosen: SaleItemOption[] = [];
@@ -344,9 +349,10 @@ export class SaleService {
         }
         for (const u of uses) {
           if (!u.track) continue;
-          const cur = needs.get(u.productId);
+          const k = `${u.productId}|${u.variantId ?? ""}`;
+          const cur = needs.get(k);
           if (cur) cur.qty += u.qty;
-          else needs.set(u.productId, { name: u.name, unit: u.unit, qty: u.qty });
+          else needs.set(k, { productId: u.productId, variantId: u.variantId ?? null, name: u.variantName ? `${u.name} (${u.variantName})` : u.name, unit: u.unit, qty: u.qty });
         }
         const cogs = uses.reduce((sum, u) => sum + Math.round(u.qty * u.avgCost), 0);
         const label = `${p.name}${variant ? ` (${variant.name})` : ""}${chosen.length > 0 ? ` + ${chosen.map((c) => (c.qty > 1 ? `${c.name} x ${c.qty}` : c.name)).join(", ")}` : ""}`;
@@ -398,8 +404,8 @@ export class SaleService {
       });
 
       if (!input.allowNegativeStock) {
-        for (const [id, need] of needs) {
-          const have = (stockOf.get(id) as { q: number }).q;
+        for (const need of needs.values()) {
+          const have = (stockOf.get(need.productId, need.variantId) as { q: number }).q;
           if (have + 1e-9 < need.qty) {
             throw new Error(
               `Not enough stock for ${need.name} (have ${fmtQty(have)} ${need.unit}, need ${fmtQty(need.qty)} ${need.unit})`,
@@ -490,8 +496,8 @@ export class SaleService {
       );
       const insMove = this.db.prepare(
         `INSERT INTO stock_movements
-           (id, product_id, qty_delta, reason, ref_type, ref_id, created_at, value_minor, sale_item_id)
-         VALUES (?, ?, ?, 'sale', 'sale', ?, ?, ?, ?)`,
+           (id, product_id, qty_delta, reason, ref_type, ref_id, created_at, value_minor, sale_item_id, variant_id)
+         VALUES (?, ?, ?, 'sale', 'sale', ?, ?, ?, ?, ?)`,
       );
       for (const x of priced) {
         const itemId = randomUUID();
@@ -527,7 +533,7 @@ export class SaleService {
         }
         for (const u of x.uses) {
           if (u.track) {
-            insMove.run(randomUUID(), u.productId, -u.qty, saleId, now, -Math.round(u.qty * u.avgCost), itemId);
+            insMove.run(randomUUID(), u.productId, -u.qty, saleId, now, -Math.round(u.qty * u.avgCost), itemId, u.variantId ?? null);
           }
         }
       }
@@ -582,17 +588,17 @@ export class SaleService {
 
       const original = this.db
         .prepare(
-          `SELECT product_id AS productId, qty_delta AS qty, value_minor AS value
+          `SELECT product_id AS productId, variant_id AS variantId, qty_delta AS qty, value_minor AS value
              FROM stock_movements WHERE ref_type = 'sale' AND ref_id = ? AND reason = 'sale'`,
         )
-        .all(saleId) as { productId: string; qty: number; value: number }[];
+        .all(saleId) as { productId: string; variantId: string | null; qty: number; value: number }[];
       const insMove = this.db.prepare(
         `INSERT INTO stock_movements
-           (id, product_id, qty_delta, reason, ref_type, ref_id, created_at, value_minor)
-         VALUES (?, ?, ?, 'void', 'sale', ?, ?, ?)`,
+           (id, product_id, qty_delta, reason, ref_type, ref_id, created_at, value_minor, variant_id)
+         VALUES (?, ?, ?, 'void', 'sale', ?, ?, ?, ?)`,
       );
       for (const m of original) {
-        insMove.run(randomUUID(), m.productId, -m.qty, saleId, now, -m.value);
+        insMove.run(randomUUID(), m.productId, -m.qty, saleId, now, -m.value, m.variantId);
       }
     })();
     return this.mustGet(saleId);

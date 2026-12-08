@@ -26,6 +26,8 @@ export interface PosVariant {
   available: boolean;
   /** Why it cannot be sold now, or null. */
   unavailableReason: string | null;
+  /** This version's own stock when the item keeps stock per version, otherwise null (the item's stock is shared). */
+  stock: number | null;
 }
 export interface PosItem {
   id: string;
@@ -50,6 +52,8 @@ export interface PosItem {
   variants: PosVariant[];
   /** The groups that apply (the item's own, then its category's), archived groups and values left out. */
   optionGroups: PosOptionGroup[];
+  /** True when each version has its own stock (see `variants[].stock`). */
+  variantStock: boolean;
   /** For a bundle (deal): its slots and choices. Null for an ordinary item. Pick with `components` in quoteItem/checkout. */
   bundle: PosBundle | null;
 }
@@ -66,6 +70,7 @@ export function loadPosCatalog(db: Db, at: Date = new Date()): PosCatalog {
   const rules = new AvailabilityService(db).allRules();
   const cats = db.prepare("SELECT id, name, parent_id, sort FROM categories WHERE active = 1 ORDER BY sort, lower(name), rowid").all() as { id: string; name: string; parent_id: string | null; sort: number }[];
   const parentOf = new Map((db.prepare("SELECT id, parent_id FROM categories").all() as { id: string; parent_id: string | null }[]).map((c) => [c.id, c.parent_id]));
+  const vstock = new Map((db.prepare("SELECT m.variant_id AS id, SUM(m.qty_delta) AS q FROM stock_movements m JOIN products p ON p.id = m.product_id AND p.variant_stock = 1 WHERE m.variant_id IS NOT NULL GROUP BY m.variant_id").all() as { id: string; q: number }[]).map((r) => [r.id, tidy(r.q)]));
   const stock = new Map((db.prepare("SELECT product_id AS id, SUM(qty_delta) AS q FROM stock_movements GROUP BY product_id").all() as { id: string; q: number }[]).map((r) => [r.id, tidy(r.q)]));
 
   const groups = new Map<string, PosOptionGroup>();
@@ -87,7 +92,7 @@ export function loadPosCatalog(db: Db, at: Date = new Date()): PosCatalog {
   for (const v of db.prepare("SELECT id, product_id, name, sku, barcode, price_minor, available, sold_out_on FROM variants WHERE active = 1 ORDER BY product_id, sort, lower(name), rowid").all() as { id: string; product_id: string; name: string; sku: string | null; barcode: string | null; price_minor: number; available: number; sold_out_on: string | null }[]) {
     const list = variants.get(v.product_id) ?? [];
     const why = unavailableReason({ available: b(v.available), soldOutOn: v.sold_out_on, rules: rules.variant.get(v.id) ?? [] }, at);
-    list.push({ id: v.id, name: v.name, sku: v.sku, barcode: v.barcode, priceMinor: v.price_minor, available: why === null, unavailableReason: why });
+    list.push({ id: v.id, name: v.name, sku: v.sku, barcode: v.barcode, priceMinor: v.price_minor, available: why === null, unavailableReason: why, stock: vstock.get(v.id) ?? null });
     variants.set(v.product_id, list);
   }
 
@@ -125,8 +130,8 @@ export function loadPosCatalog(db: Db, at: Date = new Date()): PosCatalog {
   };
 
   const rows = db
-    .prepare("SELECT id, name, category_id, sell_type, unit, sku, barcode, price_minor, tax_rate_bp, available, sold_out_on, track_stock, has_variants FROM products WHERE kind = 'product' AND active = 1 ORDER BY lower(name), rowid")
-    .all() as { id: string; name: string; category_id: string | null; sell_type: SellType; unit: string; sku: string | null; barcode: string | null; price_minor: number; tax_rate_bp: number; available: number; sold_out_on: string | null; track_stock: number; has_variants: number }[];
+    .prepare("SELECT id, name, category_id, sell_type, unit, sku, barcode, price_minor, tax_rate_bp, available, sold_out_on, track_stock, has_variants, variant_stock FROM products WHERE kind = 'product' AND active = 1 ORDER BY lower(name), rowid")
+    .all() as { id: string; name: string; category_id: string | null; sell_type: SellType; unit: string; sku: string | null; barcode: string | null; price_minor: number; tax_rate_bp: number; available: number; sold_out_on: string | null; track_stock: number; has_variants: number; variant_stock: number }[];
   const items: PosItem[] = rows.map((p) => {
     const seen = new Set<string>();
     const optionGroups: PosOptionGroup[] = [];
@@ -140,7 +145,7 @@ export function loadPosCatalog(db: Db, at: Date = new Date()): PosCatalog {
     return {
       id: p.id, name: p.name, categoryId: p.category_id, sellType: p.sell_type, unit: p.unit, sku: p.sku, barcode: p.barcode,
       priceMinor: p.price_minor, taxRateBp: p.tax_rate_bp, available: why === null, unavailableReason: why, trackStock: b(p.track_stock), stock: stock.get(p.id) ?? 0,
-      hasVariants: b(p.has_variants), variants: variants.get(p.id) ?? [], optionGroups,
+      hasVariants: b(p.has_variants), variantStock: b(p.variant_stock), variants: variants.get(p.id) ?? [], optionGroups,
       bundle: bundleSlots.has(p.id) ? { slots: bundleSlots.get(p.id)! } : null,
     };
   });

@@ -249,6 +249,7 @@ export type AuditAction =
   | "ownerview.signin"
   | "ownerview.read"
   | "ownerview.denied"
+  | "stock.variant"
   | "catalog.variant"
   | "catalog.template"
   | "catalog.bulk_price"
@@ -582,7 +583,7 @@ export type QuoteErrorCode = (typeof QUOTE_ERROR_CODES)[number];
 export type {
   BulkPriceInput, CategoryInput, GridResultRow, GridRowInput, ItemFieldsPatch, ItemTemplateInput, OptionGroupInput, OptionValueInput,
   PriceChange, PriceEditResult, PriceEditRow, PriceGridResult, VariantInput,
-  AvailabilityRule, AvailabilityRuleInput, AvailabilityTarget, OwnerViewStatus, OwnerViewDevice, OwnerViewRequest, OwnerViewResult, SalesTodayView, DayCloseView, TopItemsView, QuoteComponent, Bundle, BundleSlot, BundleChoice, BundleInput, BundleSlotInput, BundleChoiceInput, SaleItemComponent,
+  AvailabilityRule, AvailabilityRuleInput, AvailabilityTarget, OwnerViewStatus, VariantStockView, OwnerViewDevice, OwnerViewRequest, OwnerViewResult, SalesTodayView, DayCloseView, TopItemsView, QuoteComponent, Bundle, BundleSlot, BundleChoice, BundleInput, BundleSlotInput, BundleChoiceInput, SaleItemComponent,
   PosCatalog, PosCategory, PosItem, PosBundle, PosBundleSlot, PosBundleChoice, PosOptionGroup, PosOptionValue, PosVariant,
   CatalogCsvAction, CatalogCsvIssue, CatalogCsvResult, CatalogCsvRow, CatalogImportBatch, CatalogUndoResult,
 } from "@tillbase/core";
@@ -759,7 +760,14 @@ export interface TillbaseApi {
   // Catalogue and stock
   createProduct(input: NewProduct, openingStock?: number): Promise<ProductWithStock>;
   updateProduct(id: string, patch: ProductPatch): Promise<ProductWithStock>;
-  adjustStock(productId: string, qtyDelta: number, reason: string): Promise<void>;
+  /** `variantId` is required for an item that keeps stock per version, and refused for any other item. */
+  adjustStock(productId: string, qtyDelta: number, reason: string, variantId?: string | null): Promise<void>;
+  /** The stock of each version of an item, and whether the item keeps stock per version (permission "sell"). */
+  getVariantStock(productId: string): Promise<VariantStockView>;
+  /** Start keeping stock per version, giving each version a share of the stock the item has now (the rest stays unassigned). Audited. */
+  enableVariantStock(productId: string, allocations: { variantId: string; qty: number }[]): Promise<VariantStockView>;
+  /** Put all versions' stock back into one stock. Audited. */
+  disableVariantStock(productId: string): Promise<VariantStockView>;
   lowStock(): Promise<LowStockItem[]>;
 
   // Orders: held orders, tokens, add-ons and the kitchen
@@ -986,6 +994,9 @@ export const channels: (keyof TillbaseApi)[] = [
   "createProduct",
   "updateProduct",
   "adjustStock",
+  "getVariantStock",
+  "enableVariantStock",
+  "disableVariantStock",
   "lowStock",
   "modifiers","addModifier","updateModifier","openOrders","createOrder","updateOrder",
   "addOrderItem","setOrderItemQty","removeOrderItem","sendToKitchen","kitchenBoard",
