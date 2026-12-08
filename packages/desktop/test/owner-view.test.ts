@@ -124,9 +124,11 @@ describe("rate limits and audit", () => {
   });
   it("many clients together trip the overall limit", async () => {
     const { g, deviceToken } = await phone();
-    for (let i = 0; i < 30; i++) g.handle({ op: "signIn", deviceToken: "bad" }, `ip${i}`);
+    // Well-formed but wrong, so each try does the real (slow) hash check.
+    const wrong = deviceToken.replace(/.$/, (c) => (c === "A" ? "B" : "A"));
+    for (let i = 0; i < 30; i++) g.handle({ op: "signIn", deviceToken: wrong }, `ip${i}`);
     expect(code(g.handle({ op: "signIn", deviceToken }, "fresh"))).toBe("RATE_LIMITED");
-  });
+  }, 60_000);
   it("audits enable, code, pairing, sign-in, each read and removal; failed guesses at most once a minute per client", async () => {
     const { g, session } = await phone();
     g.handle({ op: "salesToday", session }, "c");

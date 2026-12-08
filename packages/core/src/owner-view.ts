@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomInt, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import type { Db } from "./db.js";
 import { AuditService } from "./audit.js";
 import { DayCloseService, type DayCloseReport } from "./day-close.js";
@@ -92,7 +92,7 @@ export class OwnerViewService {
   createPairing(ownerId: string): { code: string; expiresAt: string } {
     if (!this.isEnabled()) throw new Error("Switch the phone view on first");
     if (this.devices().filter((d) => !d.revokedAt).length >= MAX_DEVICES) throw new Error(`At most ${MAX_DEVICES} phones can be paired. Remove one first`);
-    const n = randomBytes(4).readUInt32BE(0) % 1_000_000_000;
+    const n = randomInt(0, 1_000_000_000); // uniform, no modulo bias
     const digits = String(n).padStart(9, "0");
     const code = `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6)}`;
     const expires = new Date(this.now() + CODE_TTL_MS).toISOString();
@@ -128,9 +128,10 @@ export class OwnerViewService {
     const m = /^tbov1\.([0-9a-f-]{36})\.([A-Za-z0-9_-]{20,64})$/.exec(String(token));
     const row = m ? (this.db.prepare("SELECT id, name, secret_salt, secret_hash, created_at, last_used_at, revoked_at FROM owner_view_devices WHERE id = ?").get(m[1]) as
       { id: string; name: string; secret_salt: string; secret_hash: string; created_at: string; last_used_at: string | null; revoked_at: string | null } | undefined) : undefined;
-    // Always hash and compare, so a wrong id and a wrong secret take the same time.
-    const ok = same(slow(m?.[2] ?? "", row?.secret_salt ?? DUMMY_SALT), row?.secret_hash ?? slow("x", DUMMY_SALT));
-    if (!m || !row || !ok || row.revoked_at) return null;
+    if (!m) return null; // not even the right shape: nothing to compare
+    // A well-formed token always costs one hash, so a wrong id and a wrong secret take the same time.
+    const ok = same(slow(m[2]!, row?.secret_salt ?? DUMMY_SALT), row?.secret_hash ?? slow("x", DUMMY_SALT));
+    if (!row || !ok || row.revoked_at) return null;
     const at = new Date(this.now()).toISOString();
     this.db.prepare("UPDATE owner_view_devices SET last_used_at = ? WHERE id = ?").run(at, row.id);
     return { id: row.id, name: row.name, createdAt: row.created_at, lastUsedAt: at, revokedAt: null };
