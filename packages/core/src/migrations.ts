@@ -880,6 +880,35 @@ export const migrations: Migration[] = [
       CREATE INDEX idx_availability_rules_product ON availability_rules(product_id);
     `,
   },
+  {
+    // Owner phone view R1: read-only, off by default. Paired phones hold a device credential (only its hash is kept here).
+    version: 19,
+    sql: `
+      CREATE TABLE owner_view_config (
+        id         INTEGER PRIMARY KEY CHECK (id = 1),
+        enabled    INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+        updated_at TEXT
+      );
+      INSERT INTO owner_view_config (id, enabled) VALUES (1, 0);
+      CREATE TABLE owner_view_devices (
+        id           TEXT PRIMARY KEY,
+        name         TEXT NOT NULL,
+        secret_hash  TEXT NOT NULL,
+        created_by   TEXT NOT NULL REFERENCES users(id),
+        created_at   TEXT NOT NULL,
+        last_used_at TEXT,
+        revoked_at   TEXT
+      );
+      CREATE TABLE owner_view_pairings (
+        id         TEXT PRIMARY KEY,
+        code_hash  TEXT NOT NULL,
+        created_by TEXT NOT NULL REFERENCES users(id),
+        expires_at TEXT NOT NULL,
+        used_at    TEXT,
+        fails      INTEGER NOT NULL DEFAULT 0
+      );
+    `,
+  },
 ];
 
 /** Apply any migrations that have not run yet. Safe to call on every start. */

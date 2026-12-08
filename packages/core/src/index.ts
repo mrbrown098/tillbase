@@ -145,3 +145,4 @@ export {
   type QuoteOptionValue, type QuoteRequest, type QuoteVariant,
 } from "./pricing/quote.js";
 export { loadQuoteContext, quoteLine } from "./pricing/context.js";
+export * from "./owner-view.js";

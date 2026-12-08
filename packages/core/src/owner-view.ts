@@ -1,0 +1,317 @@
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import type { Db } from "./db.js";
+import { AuditService } from "./audit.js";
+import { DayCloseService, type DayCloseReport } from "./day-close.js";
+import { InventoryService, type LowStockItem } from "./inventory.js";
+import { ReportService } from "./reports.js";
+import { dayEndISO, dayStartISO, localDate } from "./dates.js";
+
+/**
+ * Owner phone view, release 1: a read-only window onto today's takings for the owner's phone.
+ *
+ * - OFF by default. Nothing is reachable until an owner turns it on in the app.
+ * - Transport-neutral: this file knows nothing about HTTP, Bluetooth or a relay. A transport only has to carry
+ *   one JSON request in (`OwnerViewGateway.handle`) and one JSON result out, and say who is asking (`clientKey`,
+ *   for rate limiting). Whoever chooses the transport chooses how that happens; there is no cloud and no tracking here.
+ * - Pairing: the owner makes a one-time code in the app (valid 5 minutes, burned after 5 wrong tries). The phone
+ *   swaps it for a device credential, which it keeps. The database keeps only a SHA-256 of the secret.
+ * - Sessions: the phone signs in with its credential and gets a short-lived session token (8 hours, memory only,
+ *   gone when the app restarts or the device or the feature is switched off).
+ * - Rate limits on every unauthenticated step, per client and overall. Every step is audited.
+ * - Reads only: the gateway calls no method that writes anything except its own pairing, device and audit rows.
+ *   It never returns customer names, staff PINs, cost or profit.
+ */
+
+const CODE_TTL_MS = 5 * 60_000;
+const CODE_MAX_FAILS = 5;
+const SESSION_TTL_MS = 8 * 3_600_000;
+const MAX_SESSIONS = 50;
+const MAX_DEVICES = 10;
+const DENIED_AUDIT_EVERY_MS = 60_000;
+
+const sha = (s: string): string => createHash("sha256").update(s).digest("hex");
+const same = (a: string, b: string): boolean => {
+  const x = Buffer.from(a, "hex"), y = Buffer.from(b, "hex");
+  return x.length === y.length && timingSafeEqual(x, y);
+};
+
+/** Counts failures in a window and locks for a while once there are too many. */
+class FailureLimiter {
+  private readonly m = new Map<string, { fails: number; since: number; lockedUntil: number }>();
+  constructor(private readonly now: () => number, private readonly max: number, private readonly windowMs: number, private readonly lockMs: number) {}
+  /** Seconds to wait, or 0 when allowed. */
+  wait(key: string): number {
+    const e = this.m.get(key);
+    return e ? Math.max(0, Math.ceil((e.lockedUntil - this.now()) / 1000)) : 0;
+  }
+  fail(key: string): void {
+    const t = this.now();
+    let e = this.m.get(key);
+    if (!e || t - e.since > this.windowMs) e = { fails: 0, since: t, lockedUntil: 0 };
+    e.fails++;
+    if (e.fails >= this.max) { e.lockedUntil = t + this.lockMs; e.fails = 0; e.since = t; }
+    this.m.set(key, e);
+    if (this.m.size > 5_000) for (const [k, v] of this.m) if (v.lockedUntil < t && t - v.since > this.windowMs) this.m.delete(k);
+  }
+  ok(key: string): void { this.m.delete(key); }
+}
+
+export interface OwnerViewDevice { id: string; name: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null }
+export interface OwnerViewStatus { enabled: boolean; devices: OwnerViewDevice[] }
+
+/** Management side: used by the app (owner only, in the handlers) and by the gateway for the credential checks. */
+export class OwnerViewService {
+  private readonly audit: AuditService;
+  constructor(private readonly db: Db, private readonly now: () => number = Date.now) {
+    this.audit = new AuditService(db);
+  }
+
+  isEnabled(): boolean {
+    return (this.db.prepare("SELECT enabled FROM owner_view_config WHERE id = 1").get() as { enabled: number }).enabled === 1;
+  }
+  setEnabled(enabled: boolean): void {
+    this.db.prepare("UPDATE owner_view_config SET enabled = ?, updated_at = ? WHERE id = 1").run(enabled ? 1 : 0, new Date(this.now()).toISOString());
+  }
+  status(): OwnerViewStatus {
+    return { enabled: this.isEnabled(), devices: this.devices() };
+  }
+  devices(): OwnerViewDevice[] {
+    return (this.db.prepare("SELECT id, name, created_at, last_used_at, revoked_at FROM owner_view_devices ORDER BY created_at DESC").all() as { id: string; name: string; created_at: string; last_used_at: string | null; revoked_at: string | null }[])
+      .map((r) => ({ id: r.id, name: r.name, createdAt: r.created_at, lastUsedAt: r.last_used_at, revokedAt: r.revoked_at }));
+  }
+  revoke(deviceId: string): OwnerViewDevice {
+    const d = this.devices().find((x) => x.id === deviceId);
+    if (!d) throw new Error("Phone not found");
+    this.db.prepare("UPDATE owner_view_devices SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?").run(new Date(this.now()).toISOString(), deviceId);
+    return { ...d, revokedAt: d.revokedAt ?? new Date(this.now()).toISOString() };
+  }
+
+  /** A one-time code the owner types on the phone. Only its hash is kept; any earlier unused code stops working. */
+  createPairing(ownerId: string): { code: string; expiresAt: string } {
+    if (!this.isEnabled()) throw new Error("Switch the phone view on first");
+    if (this.devices().filter((d) => !d.revokedAt).length >= MAX_DEVICES) throw new Error(`At most ${MAX_DEVICES} phones can be paired. Remove one first`);
+    const n = randomBytes(4).readUInt32BE(0) % 1_000_000_000;
+    const digits = String(n).padStart(9, "0");
+    const code = `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6)}`;
+    const expires = new Date(this.now() + CODE_TTL_MS).toISOString();
+    this.db.prepare("DELETE FROM owner_view_pairings WHERE used_at IS NULL").run();
+    this.db.prepare("INSERT INTO owner_view_pairings (id, code_hash, created_by, expires_at) VALUES (?, ?, ?, ?)").run(randomUUID(), sha(digits), ownerId, expires);
+    return { code, expiresAt: expires };
+  }
+
+  /** Swap a valid code for a device credential. Returns null for any bad, used, expired or burned code (no detail). */
+  pair(code: string, deviceName: string): { deviceId: string; deviceToken: string; createdBy: string } | null {
+    const digits = String(code).replace(/\D/g, "");
+    const row = this.db.prepare("SELECT id, code_hash, created_by, expires_at, fails FROM owner_view_pairings WHERE used_at IS NULL ORDER BY expires_at DESC LIMIT 1").get() as
+      | { id: string; code_hash: string; created_by: string; expires_at: string; fails: number } | undefined;
+    if (!row || Date.parse(row.expires_at) < this.now() || row.fails >= CODE_MAX_FAILS) return null;
+    if (digits.length !== 9 || !same(sha(digits), row.code_hash)) {
+      this.db.prepare("UPDATE owner_view_pairings SET fails = fails + 1 WHERE id = ?").run(row.id);
+      return null;
+    }
+    const secret = randomBytes(32).toString("base64url");
+    const id = randomUUID();
+    const at = new Date(this.now()).toISOString();
+    this.db.transaction(() => {
+      this.db.prepare("UPDATE owner_view_pairings SET used_at = ? WHERE id = ?").run(at, row.id);
+      this.db.prepare("INSERT INTO owner_view_devices (id, name, secret_hash, created_by, created_at) VALUES (?, ?, ?, ?, ?)").run(id, deviceName.trim().slice(0, 60) || "Phone", sha(secret), row.created_by, at);
+    })();
+    return { deviceId: id, deviceToken: `tbov1.${id}.${secret}`, createdBy: row.created_by };
+  }
+
+  /** The device behind a credential, if it is genuine and not removed. Marks it as used. */
+  checkDevice(token: string): OwnerViewDevice | null {
+    const m = /^tbov1\.([0-9a-f-]{36})\.([A-Za-z0-9_-]{20,64})$/.exec(String(token));
+    const row = m ? (this.db.prepare("SELECT id, name, secret_hash, created_at, last_used_at, revoked_at FROM owner_view_devices WHERE id = ?").get(m[1]) as
+      { id: string; name: string; secret_hash: string; created_at: string; last_used_at: string | null; revoked_at: string | null } | undefined) : undefined;
+    // Always hash and compare, so a wrong id and a wrong secret take the same time.
+    const ok = same(sha(m?.[2] ?? ""), row?.secret_hash ?? sha("x"));
+    if (!m || !row || !ok || row.revoked_at) return null;
+    const at = new Date(this.now()).toISOString();
+    this.db.prepare("UPDATE owner_view_devices SET last_used_at = ? WHERE id = ?").run(at, row.id);
+    return { id: row.id, name: row.name, createdAt: row.created_at, lastUsedAt: at, revokedAt: null };
+  }
+  deviceActive(id: string): boolean {
+    return (this.db.prepare("SELECT 1 FROM owner_view_devices WHERE id = ? AND revoked_at IS NULL").get(id)) !== undefined;
+  }
+  creatorName(userId: string): string | null {
+    return (this.db.prepare("SELECT name FROM users WHERE id = ?").get(userId) as { name: string } | undefined)?.name ?? null;
+  }
+}
+
+export type OwnerViewRequest =
+  | { op: "pair"; code: string; deviceName?: string }
+  | { op: "signIn"; deviceToken: string }
+  | { op: "signOut"; session: string }
+  | { op: "salesToday"; session: string }
+  | { op: "dayClose"; session: string; date?: string }
+  | { op: "topItems"; session: string; date?: string; limit?: number }
+  | { op: "lowStock"; session: string };
+
+export type OwnerViewErrorCode = "DISABLED" | "BAD_REQUEST" | "RATE_LIMITED" | "UNAUTHORIZED" | "PAIRING_INVALID";
+export type OwnerViewResult<T = unknown> = { ok: true; data: T } | { ok: false; code: OwnerViewErrorCode; message: string; retryAfterSec?: number };
+
+export interface SalesTodayView {
+  date: string;
+  asOf: string;
+  salesCount: number;
+  billedMinor: number;
+  refundCount: number;
+  refundedMinor: number;
+  voidCount: number;
+  netTakingsMinor: number;
+  receivedByMethod: DayCloseReport["receivedByMethod"];
+}
+export interface DayCloseView {
+  date: string;
+  salesCount: number;
+  billedMinor: number;
+  discountsMinor: number;
+  taxMinor: number;
+  refundedMinor: number;
+  voidedMinor: number;
+  netTakingsMinor: number;
+  receivedByMethod: DayCloseReport["receivedByMethod"];
+  cash: DayCloseReport["cash"];
+  shifts: Pick<DayCloseReport["shifts"][number], "userName" | "status" | "openedAt" | "closedAt" | "openingCashMinor" | "expectedCashMinor" | "countedCashMinor" | "varianceMinor">[];
+  warnings: string[];
+}
+export interface TopItemsView { date: string; items: { name: string; qty: number; totalMinor: number }[] }
+
+/** The one entry point a transport calls. Never throws: every outcome is a result. */
+export class OwnerViewGateway {
+  private readonly svc: OwnerViewService;
+  private readonly audit: AuditService;
+  private readonly sessions = new Map<string, { deviceId: string; deviceName: string; expiresAt: number }>();
+  private readonly perClient: FailureLimiter;
+  private readonly overall: FailureLimiter;
+  private readonly lastDeniedNote = new Map<string, number>();
+
+  constructor(private readonly db: Db, private readonly now: () => number = Date.now) {
+    this.svc = new OwnerViewService(db, now);
+    this.audit = new AuditService(db);
+    this.perClient = new FailureLimiter(now, 5, 15 * 60_000, 15 * 60_000);
+    this.overall = new FailureLimiter(now, 30, 15 * 60_000, 5 * 60_000);
+  }
+
+  /** How many phones are signed in right now. */
+  get sessionCount(): number { return this.sessions.size; }
+  /** Called when the owner switches the feature off or removes a phone: forget every session (or one phone's). */
+  dropSessions(deviceId?: string): void {
+    for (const [k, v] of this.sessions) if (!deviceId || v.deviceId === deviceId) this.sessions.delete(k);
+  }
+
+  handle(req: OwnerViewRequest, clientKey: string): OwnerViewResult {
+    const key = String(clientKey || "unknown").slice(0, 100);
+    try {
+      if (!req || typeof req !== "object" || typeof (req as { op?: unknown }).op !== "string") return bad("BAD_REQUEST", "Not a valid request");
+      if (!this.svc.isEnabled()) { this.dropSessions(); return bad("DISABLED", "The phone view is switched off"); }
+      switch (req.op) {
+        case "pair": return this.pair(req, key);
+        case "signIn": return this.signIn(req, key);
+        case "signOut": this.sessions.delete(sha(String(req.session))); return { ok: true, data: {} };
+        case "salesToday": case "dayClose": case "topItems": case "lowStock": return this.read(req, key);
+        default: return bad("BAD_REQUEST", "Unknown request");
+      }
+    } catch {
+      return bad("BAD_REQUEST", "That request could not be answered");
+    }
+  }
+
+  private limited(key: string): OwnerViewResult | null {
+    const w = Math.max(this.perClient.wait(key), this.overall.wait("all"));
+    return w > 0 ? { ok: false, code: "RATE_LIMITED", message: `Too many tries. Wait ${w} seconds`, retryAfterSec: w } : null;
+  }
+  private failed(key: string, action: string, why: string): void {
+    this.perClient.fail(key);
+    this.overall.fail("all");
+    // One audit line a minute per client, so someone guessing cannot fill the log.
+    const t = this.now();
+    if (t - (this.lastDeniedNote.get(key) ?? 0) >= DENIED_AUDIT_EVERY_MS) {
+      this.lastDeniedNote.set(key, t);
+      this.audit.record({ action: "ownerview.denied", entity: "owner_view", summary: `Phone view refused (${action}): ${why}`, detail: { client: key } });
+    }
+    if (this.lastDeniedNote.size > 1_000) this.lastDeniedNote.clear();
+  }
+
+  private pair(req: Extract<OwnerViewRequest, { op: "pair" }>, key: string): OwnerViewResult {
+    const lim = this.limited(key);
+    if (lim) return lim;
+    const r = this.svc.pair(String(req.code ?? ""), String(req.deviceName ?? "Phone"));
+    if (!r) { this.failed(key, "pair", "wrong, used or expired code"); return bad("PAIRING_INVALID", "That code did not work. Make a new one in the app"); }
+    this.perClient.ok(key);
+    this.audit.record({ action: "ownerview.pair", entity: "owner_view", entityId: r.deviceId, summary: `Phone paired: ${String(req.deviceName ?? "Phone").slice(0, 60)}`, userId: r.createdBy, userName: this.svc.creatorName(r.createdBy) });
+    return { ok: true, data: { deviceToken: r.deviceToken } };
+  }
+
+  private signIn(req: Extract<OwnerViewRequest, { op: "signIn" }>, key: string): OwnerViewResult {
+    const lim = this.limited(key);
+    if (lim) return lim;
+    const d = this.svc.checkDevice(String(req.deviceToken ?? ""));
+    if (!d) { this.failed(key, "signIn", "unknown or removed phone"); return bad("UNAUTHORIZED", "This phone is not paired"); }
+    this.perClient.ok(key);
+    if (this.sessions.size >= MAX_SESSIONS) this.sweep(true);
+    const token = `tbos.${randomBytes(32).toString("base64url")}`;
+    const expiresAt = this.now() + SESSION_TTL_MS;
+    this.sessions.set(sha(token), { deviceId: d.id, deviceName: d.name, expiresAt });
+    this.audit.record({ action: "ownerview.signin", entity: "owner_view", entityId: d.id, summary: `Phone signed in: ${d.name}`, userName: `Phone: ${d.name}` });
+    return { ok: true, data: { session: token, expiresAt: new Date(expiresAt).toISOString() } };
+  }
+
+  private sweep(force = false): void {
+    const t = this.now();
+    for (const [k, v] of this.sessions) if (v.expiresAt <= t) this.sessions.delete(k);
+    if (force && this.sessions.size >= MAX_SESSIONS) { const oldest = [...this.sessions.entries()].sort((a, b) => a[1].expiresAt - b[1].expiresAt)[0]; if (oldest) this.sessions.delete(oldest[0]); }
+  }
+
+  private read(req: Exclude<OwnerViewRequest, { op: "pair" | "signIn" | "signOut" }>, key: string): OwnerViewResult {
+    const lim = this.limited(key);
+    if (lim) return lim;
+    this.sweep();
+    const s = this.sessions.get(sha(String((req as { session?: unknown }).session ?? "")));
+    if (!s || !this.svc.deviceActive(s.deviceId)) {
+      if (s) this.sessions.delete(sha(String((req as { session: string }).session)));
+      this.failed(key, req.op, "no valid session");
+      return bad("UNAUTHORIZED", "Sign in again");
+    }
+    const at = new Date(this.now());
+    const today = localDate(at);
+    const date = "date" in req && req.date !== undefined ? String(req.date) : today;
+    let data: unknown;
+    let what: string;
+    switch (req.op) {
+      case "salesToday": data = this.salesToday(at); what = "today's sales"; break;
+      case "dayClose": data = this.dayClose(date); what = `the day close for ${date}`; break;
+      case "topItems": data = this.topItems(date, req.limit); what = `top items for ${date}`; break;
+      default: data = this.lowStock(); what = "low stock";
+    }
+    this.audit.record({ action: "ownerview.read", entity: "owner_view", entityId: s.deviceId, summary: `Phone viewed ${what}`, userName: `Phone: ${s.deviceName}` });
+    return { ok: true, data };
+  }
+
+  salesToday(at: Date): SalesTodayView {
+    const date = localDate(at);
+    const r = new DayCloseService(this.db).report(date);
+    return {
+      date, asOf: at.toISOString(), salesCount: r.salesCount, billedMinor: r.billedMinor, refundCount: r.refundCount, refundedMinor: r.refundedMinor,
+      voidCount: r.voidCount, netTakingsMinor: r.netTakingsMinor, receivedByMethod: r.receivedByMethod,
+    };
+  }
+  dayClose(date: string): DayCloseView {
+    const r = new DayCloseService(this.db).report(date); // validates the date; no profit asked for
+    return {
+      date: r.date, salesCount: r.salesCount, billedMinor: r.billedMinor, discountsMinor: r.discountsMinor, taxMinor: r.taxMinor, refundedMinor: r.refundedMinor,
+      voidedMinor: r.voidedMinor, netTakingsMinor: r.netTakingsMinor, receivedByMethod: r.receivedByMethod, cash: r.cash, warnings: r.warnings,
+      shifts: r.shifts.map((x) => ({ userName: x.userName, status: x.status, openedAt: x.openedAt, closedAt: x.closedAt, openingCashMinor: x.openingCashMinor, expectedCashMinor: x.expectedCashMinor, countedCashMinor: x.countedCashMinor, varianceMinor: x.varianceMinor })),
+    };
+  }
+  topItems(date: string, limit = 10): TopItemsView {
+    const n = Math.min(50, Math.max(1, Math.floor(Number(limit)) || 10));
+    return { date, items: new ReportService(this.db).salesSummary(dayStartISO(date), dayEndISO(date), n).topProducts };
+  }
+  lowStock(): { items: LowStockItem[] } {
+    return { items: new InventoryService(this.db).lowStock().slice(0, 200) };
+  }
+}
+
+const bad = (code: OwnerViewErrorCode, message: string): OwnerViewResult => ({ ok: false, code, message });
