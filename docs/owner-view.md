@@ -21,8 +21,8 @@ Owner only (`settings.manage`): `getOwnerView`, `setOwnerView(enabled)`, `create
 Results are `{ok:true,data}` or `{ok:false, code, message, retryAfterSec?}` with codes `DISABLED`, `BAD_REQUEST`, `RATE_LIMITED`, `UNAUTHORIZED`, `PAIRING_INVALID`. Wrong credentials never say which part was wrong.
 
 ## Credentials
-- **Pairing code**: 9 digits made in the app, valid 5 minutes, one at a time, burned after 5 wrong tries, only its SHA-256 is stored.
-- **Device credential** `tbov1.<id>.<secret>`: 256-bit secret, only its SHA-256 is stored, constant-time compare, up to 10 phones, removable at any time.
+- **Pairing code**: 9 digits made in the app, valid 5 minutes, one at a time, burned after 5 wrong tries, only a salted scrypt hash is stored.
+- **Device credential** `tbov1.<id>.<secret>`: 256-bit secret, only a salted scrypt hash is stored, constant-time compare, up to 10 phones, removable at any time.
 - **Session** `tbos.<random>`: 8 hours, memory only (gone on restart), tied to a device that must still be active on every call.
 
 ## Limits and audit
