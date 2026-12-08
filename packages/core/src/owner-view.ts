@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import type { Db } from "./db.js";
 import { AuditService } from "./audit.js";
 import { DayCloseService, type DayCloseReport } from "./day-close.js";
@@ -14,7 +14,7 @@ import { dayEndISO, dayStartISO, localDate } from "./dates.js";
  *   one JSON request in (`OwnerViewGateway.handle`) and one JSON result out, and say who is asking (`clientKey`,
  *   for rate limiting). Whoever chooses the transport chooses how that happens; there is no cloud and no tracking here.
  * - Pairing: the owner makes a one-time code in the app (valid 5 minutes, burned after 5 wrong tries). The phone
- *   swaps it for a device credential, which it keeps. The database keeps only a SHA-256 of the secret.
+ *   swaps it for a device credential, which it keeps. The database keeps only a salted scrypt hash of the secret.
  * - Sessions: the phone signs in with its credential and gets a short-lived session token (8 hours, memory only,
  *   gone when the app restarts or the device or the feature is switched off).
  * - Rate limits on every unauthenticated step, per client and overall. Every step is audited.
@@ -29,11 +29,13 @@ const MAX_SESSIONS = 50;
 const MAX_DEVICES = 10;
 const DENIED_AUDIT_EVERY_MS = 60_000;
 
-const sha = (s: string): string => createHash("sha256").update(s).digest("hex");
+/** A slow, salted hash (scrypt) for the pairing code and the device secret, so a copy of the database cannot be used to guess them. */
+const slow = (value: string, salt: string): string => scryptSync(value, salt, 32).toString("hex");
 const same = (a: string, b: string): boolean => {
   const x = Buffer.from(a, "hex"), y = Buffer.from(b, "hex");
   return x.length === y.length && timingSafeEqual(x, y);
 };
+const DUMMY_SALT = "0".repeat(32);
 
 /** Counts failures in a window and locks for a while once there are too many. */
 class FailureLimiter {
@@ -95,26 +97,28 @@ export class OwnerViewService {
     const code = `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6)}`;
     const expires = new Date(this.now() + CODE_TTL_MS).toISOString();
     this.db.prepare("DELETE FROM owner_view_pairings WHERE used_at IS NULL").run();
-    this.db.prepare("INSERT INTO owner_view_pairings (id, code_hash, created_by, expires_at) VALUES (?, ?, ?, ?)").run(randomUUID(), sha(digits), ownerId, expires);
+    const salt = randomBytes(16).toString("hex");
+    this.db.prepare("INSERT INTO owner_view_pairings (id, code_salt, code_hash, created_by, expires_at) VALUES (?, ?, ?, ?, ?)").run(randomUUID(), salt, slow(digits, salt), ownerId, expires);
     return { code, expiresAt: expires };
   }
 
   /** Swap a valid code for a device credential. Returns null for any bad, used, expired or burned code (no detail). */
   pair(code: string, deviceName: string): { deviceId: string; deviceToken: string; createdBy: string } | null {
     const digits = String(code).replace(/\D/g, "");
-    const row = this.db.prepare("SELECT id, code_hash, created_by, expires_at, fails FROM owner_view_pairings WHERE used_at IS NULL ORDER BY expires_at DESC LIMIT 1").get() as
-      | { id: string; code_hash: string; created_by: string; expires_at: string; fails: number } | undefined;
+    const row = this.db.prepare("SELECT id, code_salt, code_hash, created_by, expires_at, fails FROM owner_view_pairings WHERE used_at IS NULL ORDER BY expires_at DESC LIMIT 1").get() as
+      | { id: string; code_salt: string; code_hash: string; created_by: string; expires_at: string; fails: number } | undefined;
     if (!row || Date.parse(row.expires_at) < this.now() || row.fails >= CODE_MAX_FAILS) return null;
-    if (digits.length !== 9 || !same(sha(digits), row.code_hash)) {
+    if (digits.length !== 9 || !same(slow(digits, row.code_salt), row.code_hash)) {
       this.db.prepare("UPDATE owner_view_pairings SET fails = fails + 1 WHERE id = ?").run(row.id);
       return null;
     }
     const secret = randomBytes(32).toString("base64url");
+    const salt = randomBytes(16).toString("hex");
     const id = randomUUID();
     const at = new Date(this.now()).toISOString();
     this.db.transaction(() => {
       this.db.prepare("UPDATE owner_view_pairings SET used_at = ? WHERE id = ?").run(at, row.id);
-      this.db.prepare("INSERT INTO owner_view_devices (id, name, secret_hash, created_by, created_at) VALUES (?, ?, ?, ?, ?)").run(id, deviceName.trim().slice(0, 60) || "Phone", sha(secret), row.created_by, at);
+      this.db.prepare("INSERT INTO owner_view_devices (id, name, secret_salt, secret_hash, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(id, deviceName.trim().slice(0, 60) || "Phone", salt, slow(secret, salt), row.created_by, at);
     })();
     return { deviceId: id, deviceToken: `tbov1.${id}.${secret}`, createdBy: row.created_by };
   }
@@ -122,10 +126,10 @@ export class OwnerViewService {
   /** The device behind a credential, if it is genuine and not removed. Marks it as used. */
   checkDevice(token: string): OwnerViewDevice | null {
     const m = /^tbov1\.([0-9a-f-]{36})\.([A-Za-z0-9_-]{20,64})$/.exec(String(token));
-    const row = m ? (this.db.prepare("SELECT id, name, secret_hash, created_at, last_used_at, revoked_at FROM owner_view_devices WHERE id = ?").get(m[1]) as
-      { id: string; name: string; secret_hash: string; created_at: string; last_used_at: string | null; revoked_at: string | null } | undefined) : undefined;
+    const row = m ? (this.db.prepare("SELECT id, name, secret_salt, secret_hash, created_at, last_used_at, revoked_at FROM owner_view_devices WHERE id = ?").get(m[1]) as
+      { id: string; name: string; secret_salt: string; secret_hash: string; created_at: string; last_used_at: string | null; revoked_at: string | null } | undefined) : undefined;
     // Always hash and compare, so a wrong id and a wrong secret take the same time.
-    const ok = same(sha(m?.[2] ?? ""), row?.secret_hash ?? sha("x"));
+    const ok = same(slow(m?.[2] ?? "", row?.secret_salt ?? DUMMY_SALT), row?.secret_hash ?? slow("x", DUMMY_SALT));
     if (!m || !row || !ok || row.revoked_at) return null;
     const at = new Date(this.now()).toISOString();
     this.db.prepare("UPDATE owner_view_devices SET last_used_at = ? WHERE id = ?").run(at, row.id);
@@ -209,7 +213,7 @@ export class OwnerViewGateway {
       switch (req.op) {
         case "pair": return this.pair(req, key);
         case "signIn": return this.signIn(req, key);
-        case "signOut": this.sessions.delete(sha(String(req.session))); return { ok: true, data: {} };
+        case "signOut": this.sessions.delete(String(req.session)); return { ok: true, data: {} };
         case "salesToday": case "dayClose": case "topItems": case "lowStock": return this.read(req, key);
         default: return bad("BAD_REQUEST", "Unknown request");
       }
@@ -253,7 +257,7 @@ export class OwnerViewGateway {
     if (this.sessions.size >= MAX_SESSIONS) this.sweep(true);
     const token = `tbos.${randomBytes(32).toString("base64url")}`;
     const expiresAt = this.now() + SESSION_TTL_MS;
-    this.sessions.set(sha(token), { deviceId: d.id, deviceName: d.name, expiresAt });
+    this.sessions.set(token, { deviceId: d.id, deviceName: d.name, expiresAt });
     this.audit.record({ action: "ownerview.signin", entity: "owner_view", entityId: d.id, summary: `Phone signed in: ${d.name}`, userName: `Phone: ${d.name}` });
     return { ok: true, data: { session: token, expiresAt: new Date(expiresAt).toISOString() } };
   }
@@ -268,9 +272,9 @@ export class OwnerViewGateway {
     const lim = this.limited(key);
     if (lim) return lim;
     this.sweep();
-    const s = this.sessions.get(sha(String((req as { session?: unknown }).session ?? "")));
+    const s = this.sessions.get(String((req as { session?: unknown }).session ?? ""));
     if (!s || !this.svc.deviceActive(s.deviceId)) {
-      if (s) this.sessions.delete(sha(String((req as { session: string }).session)));
+      if (s) this.sessions.delete(String((req as { session: string }).session));
       this.failed(key, req.op, "no valid session");
       return bad("UNAUTHORIZED", "Sign in again");
     }

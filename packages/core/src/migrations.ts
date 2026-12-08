@@ -893,6 +893,7 @@ export const migrations: Migration[] = [
       CREATE TABLE owner_view_devices (
         id           TEXT PRIMARY KEY,
         name         TEXT NOT NULL,
+        secret_salt  TEXT NOT NULL,
         secret_hash  TEXT NOT NULL,
         created_by   TEXT NOT NULL REFERENCES users(id),
         created_at   TEXT NOT NULL,
@@ -901,6 +902,7 @@ export const migrations: Migration[] = [
       );
       CREATE TABLE owner_view_pairings (
         id         TEXT PRIMARY KEY,
+        code_salt  TEXT NOT NULL,
         code_hash  TEXT NOT NULL,
         created_by TEXT NOT NULL REFERENCES users(id),
         expires_at TEXT NOT NULL,
