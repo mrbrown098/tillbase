@@ -911,6 +911,15 @@ export const migrations: Migration[] = [
       );
     `,
   },
+  {
+    // Stock per variant (opt-in per item): movements can name the variant they belong to.
+    version: 20,
+    sql: `
+      ALTER TABLE products ADD COLUMN variant_stock INTEGER NOT NULL DEFAULT 0 CHECK (variant_stock IN (0, 1));
+      ALTER TABLE stock_movements ADD COLUMN variant_id TEXT;
+      CREATE INDEX idx_stock_variant ON stock_movements(product_id, variant_id);
+    `,
+  },
 ];
 
 /** Apply any migrations that have not run yet. Safe to call on every start. */

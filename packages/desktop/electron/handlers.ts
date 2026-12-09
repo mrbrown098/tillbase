@@ -11,6 +11,7 @@ import {
   BundleService,
   AvailabilityService,
   OwnerViewService,
+  VariantStockService,
   rulesFor,
   unavailableReason,
   PriceToolsService,
@@ -140,6 +141,7 @@ export function createHandlers(
   const bundles = new BundleService(db);
   const availability = new AvailabilityService(db);
   const ownerView = new OwnerViewService(db, now);
+  const variantStock = new VariantStockService(db);
   const itemsCat = new ItemCatalogService(db);
   const templatesCat = new TemplateService(db);
   const priceTools = new PriceToolsService(db);
@@ -272,10 +274,11 @@ export function createHandlers(
     if (!p) throw new Error("Product not found");
     return { ...p, stock: inventory.stockOf(id) };
   };
-  const variantState = (v: { id: string; available: number; sold_out_on: string | null }, productId = ""): { available: boolean; unavailableReason: string | null } => {
+  const variantState = (v: { id: string; available: number; sold_out_on: string | null }, productId = ""): { available: boolean; unavailableReason: string | null; stock: number | null } => {
     const owner = productId || (db.prepare("SELECT product_id FROM variants WHERE id = ?").get(v.id) as { product_id: string }).product_id;
     const why = unavailableReason({ available: v.available === 1, soldOutOn: v.sold_out_on, rules: rulesFor(db, owner).variant.get(v.id) ?? [] }, new Date(now()));
-    return { available: why === null, unavailableReason: why };
+    const vs = db.prepare("SELECT p.variant_stock AS on1, (SELECT COALESCE(SUM(qty_delta), 0) FROM stock_movements WHERE variant_id = ?) AS q FROM products p WHERE p.id = ?").get(v.id, owner) as { on1: number; q: number };
+    return { available: why === null, unavailableReason: why, stock: vs.on1 === 1 ? Math.round(vs.q * 1e6) / 1e6 : null };
   };
   const match = (m: ReturnType<typeof lookupCode> & object): ItemMatch => {
     const v = m.variantId ? (db.prepare("SELECT id, name, sku, barcode, price_minor, available, sold_out_on FROM variants WHERE id = ?").get(m.variantId) as { id: string; name: string; sku: string | null; barcode: string | null; price_minor: number; available: number; sold_out_on: string | null }) : null;
@@ -1008,13 +1011,36 @@ export function createHandlers(
       })();
       return one(id);
     },
-    async adjustStock(productId, qtyDelta, reason) {
+    async adjustStock(productId, qtyDelta, reason, variantId) {
       const user = authorize("stock.adjust");
       const product = products.get(productId);
       if (!product) throw new Error("Product not found");
       db.transaction(() => {
-        inventory.adjust(productId, qtyDelta, reason);
-        note(user, { action: "stock.adjust", entity: "product", entityId: productId, summary: `Stock of ${product.name} changed by ${qtyDelta}: ${reason}`, detail: { name: product.name, qtyDelta, reason } });
+        inventory.adjust(productId, qtyDelta, reason, undefined, undefined, variantId ?? null);
+        const vname = variantId ? (db.prepare("SELECT name FROM variants WHERE id = ?").get(variantId) as { name: string } | undefined)?.name : undefined;
+        note(user, { action: "stock.adjust", entity: "product", entityId: productId, summary: `Stock of ${product.name}${vname ? ` (${vname})` : ""} changed by ${qtyDelta}: ${reason}`, detail: { name: product.name, ...(variantId ? { variantId, variant: vname } : {}), qtyDelta, reason } });
+      })();
+    },
+    async getVariantStock(productId) {
+      authorize("sell");
+      return variantStock.get(productId);
+    },
+    async enableVariantStock(productId, allocations) {
+      const user = authorize("stock.adjust");
+      return db.transaction(() => {
+        const before = variantStock.get(productId);
+        const after = variantStock.enable(productId, allocations);
+        note(user, { action: "stock.variant", entity: "product", entityId: productId, summary: `${products.get(productId)?.name ?? productId} now keeps stock per version`, detail: { before: before.total, after: after.variants.map((v) => ({ id: v.id, name: v.name, stock: v.stock })), unassigned: after.unassigned } });
+        return after;
+      })();
+    },
+    async disableVariantStock(productId) {
+      const user = authorize("stock.adjust");
+      return db.transaction(() => {
+        const before = variantStock.get(productId);
+        const after = variantStock.disable(productId);
+        note(user, { action: "stock.variant", entity: "product", entityId: productId, summary: `${products.get(productId)?.name ?? productId} shares one stock again`, detail: { before: before.variants.map((v) => ({ id: v.id, name: v.name, stock: v.stock })), after: after.total } });
+        return after;
       })();
     },
     async lowStock() {

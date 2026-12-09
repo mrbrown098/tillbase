@@ -1,3 +1,4 @@
+import { VariantStockService } from "./catalog/variant-stock.js";
 import { randomUUID } from "node:crypto";
 import type { Db } from "./db.js";
 import { tidy } from "./inventory.js";
@@ -6,6 +7,8 @@ export type PayMethod = "cash" | "card" | "other";
 
 export interface PurchaseItemInput {
   productId: string;
+  /** For an item that keeps stock per version: which version was bought. Required then, refused otherwise. */
+  variantId?: string | null;
   qty: number;
   /** What was paid for this whole line, in minor units. */
   costMinor: number;
@@ -99,8 +102,8 @@ export class PurchaseService {
       );
       const insMove = this.db.prepare(
         `INSERT INTO stock_movements
-           (id, product_id, qty_delta, reason, ref_type, ref_id, created_at, value_minor)
-         VALUES (?, ?, ?, 'purchase', 'purchase', ?, ?, ?)`,
+           (id, product_id, qty_delta, reason, ref_type, ref_id, created_at, value_minor, variant_id)
+         VALUES (?, ?, ?, 'purchase', 'purchase', ?, ?, ?, ?)`,
       );
       const setCost = this.db.prepare(
         "UPDATE products SET avg_cost = ?, cost_minor = ?, updated_at = ? WHERE id = ?",
@@ -113,7 +116,7 @@ export class PurchaseService {
         const have = Math.max(0, (stockOf.get(it.productId) as { q: number }).q);
         const newAvg = (have * p.avgCost + it.costMinor) / (have + it.qty);
         insItem.run(randomUUID(), id, it.productId, it.qty, it.costMinor);
-        insMove.run(randomUUID(), it.productId, it.qty, id, now, it.costMinor);
+        insMove.run(randomUUID(), it.productId, it.qty, id, now, it.costMinor, new VariantStockService(this.db).assertTarget(it.productId, it.variantId));
         setCost.run(newAvg, Math.round(it.costMinor / it.qty), now, it.productId);
       }
 
