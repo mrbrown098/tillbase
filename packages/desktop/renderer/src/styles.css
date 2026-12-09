@@ -1345,3 +1345,13 @@ tr.inactive td {
   .onb-review dt { grid-column: 1 / -1; font-size: 0.85rem; }
   .onb-head h1 { font-size: 1.2rem; }
 }
+
+/* ---- Catalogue import: last import + undo ---- */
+.csv-last { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px 14px; margin-top: 14px; }
+.csv-last h3 { margin: 0 0 6px; font-size: 1rem; }
+.csv-confirm { border-left: 3px solid var(--warn); padding-left: 12px; margin-top: 8px; }
+.csv-stats:has(.stat:nth-child(8)) { display: grid; grid-template-columns: repeat(4, 1fr); }
+@media (max-width: 600px) { .csv-stats:has(.stat:nth-child(8)) { grid-template-columns: repeat(2, 1fr); } }
+/* Finger-sized controls in the import window at every width (the till may be a touch screen). */
+.csv-screen .btn, .csv-screen .seg button, .csv-screen .check { min-height: 44px; }
+.csv-screen .check { display: flex; align-items: center; gap: 8px; }
