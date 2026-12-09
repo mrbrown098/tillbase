@@ -32,7 +32,7 @@ To stop a phone: *Settings, Phone view*, press **Remove** next to it. To stop ev
 
 - **Use it on a WiFi you trust.** On the shop's WiFi the page is plain `http`, so the numbers are not encrypted between the computer and the phone. Anyone who can join that WiFi could, with effort, watch them. Do not turn it on for a shared or public WiFi, and keep the shop WiFi password private.
 - The computer's address can change (after a router restart, for example). If the page stops opening, check the address again, or ask your router's settings to always give the computer the same address.
-- Six wrong tries in a row (a wrong code or an unknown phone) lock that device out for a while. This is on purpose.
+- Five wrong tries in a row (a wrong code or an unknown phone) lock that device out for a while. This is on purpose.
 - Every pairing, sign-in and look at the numbers is written to the audit log, so you can see what happened.
 - If a phone is lost, remove it in *Settings, Phone view* straight away.
 
