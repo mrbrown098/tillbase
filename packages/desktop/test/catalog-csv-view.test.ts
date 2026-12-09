@@ -24,7 +24,7 @@ describe("catalogue import view", () => {
         { row: 9, severity: "error", message: "Beyond the rows" },
       ],
     });
-    expect(g.byRow.get(2)?.[0].text).toBe("price: Not a number");
+    expect(g.byRow.get(2)?.[0]?.text).toBe("price: Not a number");
     expect(g.fileNotes.map((n) => n.text)).toEqual(['Heading "notes": The column is not used', "The file is empty", "Row 9: Beyond the rows"]);
   });
 
