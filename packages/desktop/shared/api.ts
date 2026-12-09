@@ -1,4 +1,5 @@
 import type {
+  OwnerViewStatus,
   AvailabilityRule,
   AvailabilityRuleInput,
   AvailabilityTarget,
@@ -240,6 +241,14 @@ export type AuditAction =
   | "catalog.item"
   | "catalog.bundle"
   | "catalog.availability"
+  | "ownerview.enable"
+  | "ownerview.disable"
+  | "ownerview.code"
+  | "ownerview.revoke"
+  | "ownerview.pair"
+  | "ownerview.signin"
+  | "ownerview.read"
+  | "ownerview.denied"
   | "catalog.variant"
   | "catalog.template"
   | "catalog.bulk_price"
@@ -573,7 +582,7 @@ export type QuoteErrorCode = (typeof QUOTE_ERROR_CODES)[number];
 export type {
   BulkPriceInput, CategoryInput, GridResultRow, GridRowInput, ItemFieldsPatch, ItemTemplateInput, OptionGroupInput, OptionValueInput,
   PriceChange, PriceEditResult, PriceEditRow, PriceGridResult, VariantInput,
-  AvailabilityRule, AvailabilityRuleInput, AvailabilityTarget, QuoteComponent, Bundle, BundleSlot, BundleChoice, BundleInput, BundleSlotInput, BundleChoiceInput, SaleItemComponent,
+  AvailabilityRule, AvailabilityRuleInput, AvailabilityTarget, OwnerViewStatus, OwnerViewDevice, OwnerViewRequest, OwnerViewResult, SalesTodayView, DayCloseView, TopItemsView, QuoteComponent, Bundle, BundleSlot, BundleChoice, BundleInput, BundleSlotInput, BundleChoiceInput, SaleItemComponent,
   PosCatalog, PosCategory, PosItem, PosBundle, PosBundleSlot, PosBundleChoice, PosOptionGroup, PosOptionValue, PosVariant,
   CatalogCsvAction, CatalogCsvIssue, CatalogCsvResult, CatalogCsvRow, CatalogImportBatch, CatalogUndoResult,
 } from "@tillbase/core";
@@ -657,6 +666,14 @@ export interface TillbaseApi {
    * A `discount` needs the "discount" permission.
    */
   quoteItem(input: QuoteInput): Promise<Quote>;
+  /** Owner only (settings.manage). Whether the read-only phone view is on, and the phones paired with it. Off by default. */
+  getOwnerView(): Promise<OwnerViewStatus>;
+  /** Owner only. Switch the phone view on or off (off also ends every phone's session). Audited. */
+  setOwnerView(enabled: boolean): Promise<OwnerViewStatus>;
+  /** Owner only. A one-time code to type on the phone, valid 5 minutes. Needs the view to be on. Audited. */
+  createOwnerPairing(): Promise<{ code: string; expiresAt: string }>;
+  /** Owner only. Remove a paired phone: its credential and sessions stop working at once. Audited. */
+  revokeOwnerDevice(deviceId: string): Promise<OwnerViewStatus>;
   /** When an item and its variants can be sold: schedules, and whether they are sold out today (permission "sell"). */
   getAvailability(productId: string): Promise<ItemAvailability>;
   /** Manager or owner. Replaces the schedule of an item (variantId null) or one variant; an empty list means always on. Audited. */
@@ -944,6 +961,10 @@ export const channels: (keyof TillbaseApi)[] = [
   "quoteItem",
   "getBundle",
   "getAvailability",
+  "getOwnerView",
+  "setOwnerView",
+  "createOwnerPairing",
+  "revokeOwnerDevice",
   "saveAvailabilityRules",
   "setSoldOut",
   "saveBundle",
