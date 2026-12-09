@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDatabase, type Db, type OwnerViewResult } from "@tillbase/core";
 import { createHandlers } from "../electron/handlers";
 import { createOwnerViewGateway } from "../electron/owner-view";
@@ -10,8 +10,11 @@ let t: number;
 const clock = () => t;
 const gw = () => createOwnerViewGateway(db, clock);
 
+// Sales and shifts stamp the real clock, so the whole test runs on a frozen Date (timers stay real).
+afterEach(() => { vi.useRealTimers(); });
 beforeEach(async () => {
   t = new Date(2026, 11, 8, 12, 0).getTime();
+  vi.useFakeTimers({ toFake: ["Date"], now: t });
   db = openDatabase(":memory:");
   api = createHandlers(db, "T1", clock);
   await api.setupOwner("Boss", "1111");
