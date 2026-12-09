@@ -10,6 +10,7 @@ import {
   OptionService,
   BundleService,
   AvailabilityService,
+  OwnerViewService,
   rulesFor,
   unavailableReason,
   PriceToolsService,
@@ -138,6 +139,7 @@ export function createHandlers(
   const variantsCat = new VariantService(db);
   const bundles = new BundleService(db);
   const availability = new AvailabilityService(db);
+  const ownerView = new OwnerViewService(db, now);
   const itemsCat = new ItemCatalogService(db);
   const templatesCat = new TemplateService(db);
   const priceTools = new PriceToolsService(db);
@@ -488,6 +490,37 @@ export function createHandlers(
         const before = bundles.get(productId) ?? null;
         bundles.clear(productId);
         note(user, { action: "catalog.bundle", entity: "product", entityId: productId, summary: `Stopped selling ${products.get(productId)?.name ?? productId} as a deal`, detail: { before, after: null } });
+      })();
+    },
+    // ---- Owner phone view (the owner manages it here; the phone itself talks to the gateway) ----
+    async getOwnerView() {
+      authorize("settings.manage");
+      return ownerView.status();
+    },
+    async setOwnerView(enabled) {
+      const user = authorize("settings.manage");
+      db.transaction(() => {
+        const was = ownerView.isEnabled();
+        ownerView.setEnabled(enabled === true);
+        if (was !== (enabled === true)) note(user, { action: enabled ? "ownerview.enable" : "ownerview.disable", entity: "owner_view", summary: enabled ? "Switched the owner phone view on" : "Switched the owner phone view off" });
+      })();
+      return ownerView.status();
+    },
+    async createOwnerPairing() {
+      const user = authorize("settings.manage");
+      return db.transaction(() => {
+        const r = ownerView.createPairing(user.id);
+        note(user, { action: "ownerview.code", entity: "owner_view", summary: "Made a pairing code for the owner phone view" });
+        return r;
+      })();
+    },
+    async revokeOwnerDevice(deviceId) {
+      const user = authorize("settings.manage");
+      return db.transaction(() => {
+        const before = ownerView.devices().find((d) => d.id === deviceId);
+        const d = ownerView.revoke(deviceId);
+        if (before && !before.revokedAt) note(user, { action: "ownerview.revoke", entity: "owner_view", entityId: deviceId, summary: `Removed phone: ${d.name}` });
+        return ownerView.status();
       })();
     },
     async getAvailability(productId) {
