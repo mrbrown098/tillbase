@@ -107,6 +107,8 @@ export function createHandlers(
     /** Where the database file is. Needed so a restore can leave a note in the audit trail of the restored data. */
     dbPath?: string;
     afterShiftClose?: () => void;
+    /** Called after the owner changes the phone view settings, so the listener can start, stop or move. */
+    ownerViewChanged?: () => void;
     /** Sponsor line and update check, supplied by the Electron main process (tests pass fakes). */
     ads?: { current: () => Promise<AdView | null>; open: (id: string) => Promise<void> };
     updates?: { check: (force?: boolean) => Promise<UpdateInfo | null>; openDownload: () => Promise<void> };
@@ -507,6 +509,19 @@ export function createHandlers(
         ownerView.setEnabled(enabled === true);
         if (was !== (enabled === true)) note(user, { action: enabled ? "ownerview.enable" : "ownerview.disable", entity: "owner_view", summary: enabled ? "Switched the owner phone view on" : "Switched the owner phone view off" });
       })();
+      hooks.ownerViewChanged?.();
+      return ownerView.status();
+    },
+    async setOwnerViewNetwork(port, lan) {
+      const user = authorize("settings.manage");
+      db.transaction(() => {
+        const before = ownerView.network();
+        const after = ownerView.setNetwork({ port, lan: lan === true });
+        if (before.port !== after.port || before.lan !== after.lan) {
+          note(user, { action: "ownerview.network", entity: "owner_view", summary: `Phone view: port ${after.port}, ${after.lan ? "other devices on the shop's WiFi may connect" : "this computer only"}`, detail: { before, after } });
+        }
+      })();
+      hooks.ownerViewChanged?.();
       return ownerView.status();
     },
     async createOwnerPairing() {

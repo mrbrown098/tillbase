@@ -59,7 +59,9 @@ class FailureLimiter {
 }
 
 export interface OwnerViewDevice { id: string; name: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null }
-export interface OwnerViewStatus { enabled: boolean; devices: OwnerViewDevice[] }
+/** `lan` false: only this computer can connect (127.0.0.1, e.g. for a tunnel). true: other devices on the shop's network can too (0.0.0.0). */
+export interface OwnerViewStatus { enabled: boolean; port: number; lan: boolean; devices: OwnerViewDevice[] }
+export interface OwnerViewNetwork { port: number; lan: boolean }
 
 /** Management side: used by the app (owner only, in the handlers) and by the gateway for the credential checks. */
 export class OwnerViewService {
@@ -74,8 +76,17 @@ export class OwnerViewService {
   setEnabled(enabled: boolean): void {
     this.db.prepare("UPDATE owner_view_config SET enabled = ?, updated_at = ? WHERE id = 1").run(enabled ? 1 : 0, new Date(this.now()).toISOString());
   }
+  network(): OwnerViewNetwork {
+    const r = this.db.prepare("SELECT port, lan FROM owner_view_config WHERE id = 1").get() as { port: number; lan: number };
+    return { port: r.port, lan: r.lan === 1 };
+  }
+  setNetwork(n: OwnerViewNetwork): OwnerViewNetwork {
+    if (!Number.isInteger(n.port) || n.port < 1024 || n.port > 65535) throw new Error("The port must be a whole number from 1024 to 65535");
+    this.db.prepare("UPDATE owner_view_config SET port = ?, lan = ?, updated_at = ? WHERE id = 1").run(n.port, n.lan === true ? 1 : 0, new Date(this.now()).toISOString());
+    return this.network();
+  }
   status(): OwnerViewStatus {
-    return { enabled: this.isEnabled(), devices: this.devices() };
+    return { enabled: this.isEnabled(), ...this.network(), devices: this.devices() };
   }
   devices(): OwnerViewDevice[] {
     return (this.db.prepare("SELECT id, name, created_at, last_used_at, revoked_at FROM owner_view_devices ORDER BY created_at DESC").all() as { id: string; name: string; created_at: string; last_used_at: string | null; revoked_at: string | null }[])

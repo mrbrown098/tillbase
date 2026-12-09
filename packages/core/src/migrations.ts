@@ -920,6 +920,14 @@ export const migrations: Migration[] = [
       CREATE INDEX idx_stock_variant ON stock_movements(product_id, variant_id);
     `,
   },
+  {
+    // Owner phone view over HTTP: which port, and whether the shop's WiFi (not only this computer) may connect. Both off/default until the owner chooses.
+    version: 21,
+    sql: `
+      ALTER TABLE owner_view_config ADD COLUMN port INTEGER NOT NULL DEFAULT 8787 CHECK (port BETWEEN 1024 AND 65535);
+      ALTER TABLE owner_view_config ADD COLUMN lan INTEGER NOT NULL DEFAULT 0 CHECK (lan IN (0, 1));
+    `,
+  },
 ];
 
 /** Apply any migrations that have not run yet. Safe to call on every start. */
