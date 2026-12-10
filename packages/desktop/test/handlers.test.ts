@@ -326,7 +326,10 @@ describe("staff management", () => {
   it("never exposes PINs or hashes in staff lists", async () => {
     await ready();
     await makeStaff("Ali", "cashier", "4321");
-    const json = JSON.stringify([await api.listStaff(), await api.loginUsers(), await api.session()]);
+    // Ids (random UUIDs) and timestamps are digits too and can contain "4321" by chance, so take them out before looking for the PIN.
+    const json = JSON.stringify([await api.listStaff(), await api.loginUsers(), await api.session()])
+      .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "ID")
+      .replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g, "TIME");
     expect(json).not.toContain("4321");
     expect(json).not.toMatch(/pin_hash|pin_salt|pinHash/);
   });
