@@ -243,6 +243,7 @@ export type AuditAction =
   | "catalog.bundle"
   | "catalog.availability"
   | "ownerview.enable"
+  | "ownerview.network"
   | "ownerview.disable"
   | "ownerview.code"
   | "ownerview.revoke"
@@ -672,6 +673,8 @@ export interface TillbaseApi {
   getOwnerView(): Promise<OwnerViewStatus>;
   /** Owner only. Switch the phone view on or off (off also ends every phone's session). Audited. */
   setOwnerView(enabled: boolean): Promise<OwnerViewStatus>;
+  /** Owner only. The port the phone view listens on (1024 to 65535) and whether other devices on the shop's WiFi may connect (`lan`) or only this computer. Audited. */
+  setOwnerViewNetwork(port: number, lan: boolean): Promise<OwnerViewStatus>;
   /** Owner only. A one-time code to type on the phone, valid 5 minutes. Needs the view to be on. Audited. */
   createOwnerPairing(): Promise<{ code: string; expiresAt: string }>;
   /** Owner only. Remove a paired phone: its credential and sessions stop working at once. Audited. */
@@ -972,6 +975,7 @@ export const channels: (keyof TillbaseApi)[] = [
   "getAvailability",
   "getOwnerView",
   "setOwnerView",
+  "setOwnerViewNetwork",
   "createOwnerPairing",
   "revokeOwnerDevice",
   "saveAvailabilityRules",

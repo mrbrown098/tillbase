@@ -8,6 +8,9 @@ import { createFileDialogs } from "./files.js";
 import { createReportOutput } from "./report-output.js";
 import { createUpdateChecker } from "./updates.js";
 import { createHandlers } from "./handlers.js";
+import { createOwnerViewGateway } from "./owner-view.js";
+import { OwnerViewServer } from "./owner-view-server.js";
+import { OwnerViewService } from "@tillbase/core";
 
 const devServerUrl = process.env.VITE_DEV_SERVER_URL;
 
@@ -100,15 +103,25 @@ void app.whenReady().then(() => {
     if (!win) return [];
     return (await win.webContents.getPrintersAsync()).map((p) => ({ name: p.name, isDefault: !!p.isDefault }));
   };
+  // The owner phone view: nothing listens until the owner switches it on in settings.
+  const ownerViewSettings = new OwnerViewService(db);
+  const ownerViewServer = new OwnerViewServer({
+    gateway: createOwnerViewGateway(db),
+    config: () => ({ enabled: ownerViewSettings.isEnabled(), ...ownerViewSettings.network() }),
+    // The portal's built folder: next to the app when installed, in the repository when developing, or where TILLBASE_PORTAL_DIR says.
+    portalDir: () => process.env.TILLBASE_PORTAL_DIR || (app.isPackaged ? join(process.resourcesPath, "portal") : join(__dirname, "..", "..", "portal", "dist")),
+    log: (line) => console.log(line),
+  });
+  void ownerViewServer.sync();
   registerIpc(
-    createHandlers(db, "T1", Date.now, { backup, backups, afterRestore, dbPath: path, afterShiftClose: quietBackup, files, reportOutput, ads, updates, appVersion: app.getVersion(), printing: { listSystem } }),
+    createHandlers(db, "T1", Date.now, { backup, backups, afterRestore, dbPath: path, afterShiftClose: quietBackup, files, reportOutput, ads, updates, appVersion: app.getVersion(), printing: { listSystem }, ownerViewChanged: () => void ownerViewServer.sync() }),
   );
   createWindow();
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
-  app.on("before-quit", () => db.close());
+  app.on("before-quit", () => { void ownerViewServer.close(); db.close(); });
 });
 
 app.on("window-all-closed", () => {
