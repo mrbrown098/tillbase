@@ -172,7 +172,8 @@ describe("owner phone view over HTTP: browser safety", () => {
   it("the built-in page has no inline script, no external file and no 404 leaks", async () => {
     await on();
     const html = (await http("GET", "/")).text;
-    expect(html).not.toMatch(/<script>|onclick=|https?:\/\//);
+    expect(html).not.toMatch(/<script>|onclick=|https?:\/\//i);
+    expect(html.toLowerCase()).not.toContain("<script>");
     expect((await http("GET", "/owner.js")).status).toBe(200);
     expect((await http("GET", "/owner.css")).headers["content-type"]).toMatch(/text\/css/);
     expect((await http("GET", "/secret.txt")).status).toBe(404);
