@@ -106,7 +106,7 @@ describe("first-run setup script", () => {
     expect(setup.parsePrinter("printer.local:9101")).toEqual({ host: "printer.local", port: 9101 });
     for (const bad of ["", "a b", "x:0", "x:70000", "host:abc", "-bad"]) expect(() => setup.parsePrinter(bad)).toThrow();
     expect(setup.defaultDatabasePath({ APPDATA: "C:\\Users\\A\\AppData\\Roaming" }, "win32")).toMatch(/Tillbase.tillbase\.sqlite$/);
-    expect(setup.defaultDatabasePath({ XDG_CONFIG_HOME: "/x" }, "linux")).toBe("/x/Tillbase/tillbase.sqlite");
+    expect(setup.defaultDatabasePath({ XDG_CONFIG_HOME: "/x" }, "linux")).toBe(join("/x", "Tillbase", "tillbase.sqlite"));
   });
 });
 
