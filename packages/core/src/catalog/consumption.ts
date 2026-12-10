@@ -21,6 +21,9 @@ export interface StockUse {
   qty: number;
   avgCost: number;
   track: boolean;
+  /** Set when the stock is kept per version: the version of `productId` this use comes out of. */
+  variantId?: string | null;
+  variantName?: string | null;
 }
 
 interface LinkRow {

@@ -1,3 +1,4 @@
+import { VariantStockService } from "./catalog/variant-stock.js";
 import { randomUUID } from "node:crypto";
 import type { Db } from "./db.js";
 
@@ -56,6 +57,8 @@ export class InventoryService {
     reason: string,
     ref?: { type: string; id: string },
     valueMinor?: number,
+    /** For an item that keeps stock per version: which version. Required then, refused otherwise. */
+    variantId?: string | null,
   ): void {
     if (!Number.isFinite(qtyDelta) || qtyDelta === 0) {
       throw new Error("Stock adjustment must be a non-zero number");
@@ -65,6 +68,7 @@ export class InventoryService {
       .prepare("SELECT avg_cost AS avgCost FROM products WHERE id = ?")
       .get(productId) as { avgCost: number } | undefined;
     if (!product) throw new Error("Product not found");
+    const variant = new VariantStockService(this.db).assertTarget(productId, variantId);
 
     const value =
       qtyDelta < 0
@@ -74,8 +78,8 @@ export class InventoryService {
     this.db
       .prepare(
         `INSERT INTO stock_movements
-           (id, product_id, qty_delta, reason, ref_type, ref_id, created_at, value_minor)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+           (id, product_id, qty_delta, reason, ref_type, ref_id, created_at, value_minor, variant_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         randomUUID(),
@@ -86,6 +90,7 @@ export class InventoryService {
         ref?.id ?? null,
         new Date().toISOString(),
         value,
+        variant,
       );
   }
 

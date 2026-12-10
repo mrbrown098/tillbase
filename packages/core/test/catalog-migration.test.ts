@@ -41,6 +41,7 @@ describe("migration v13 on a version 12 database", () => {
     expect(db.pragma("user_version", { simple: true })).toBe(migrations[migrations.length - 1]!.version);
     for (const [t, rows] of before) {
       if (t === "products") expect(dump(db, "products", productCols), t).toEqual(beforeProducts);
+      else if (t === "stock_movements") expect(dump(db, t, "id, product_id, qty_delta, reason, ref_type, ref_id, created_at, value_minor, sale_item_id"), t).toEqual(rows); // later migrations add variant_id
       else if (t === "categories") expect(dump(db, "categories", "id, name"), t).toEqual(rows);
       else if (["sales", "sale_items", "order_items"].includes(t)) continue; // later migrations add columns; money columns checked below
       else expect(dump(db, t), t).toEqual(rows);

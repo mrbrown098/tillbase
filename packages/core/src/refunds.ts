@@ -159,14 +159,14 @@ export class RefundService {
       const getItem = this.db.prepare("SELECT id, sale_id, product_id, name, qty, total_minor, tax_minor, cogs_minor FROM sale_items WHERE id = ?");
       const refundedBefore = this.db.prepare("SELECT COALESCE(SUM(qty), 0) AS q FROM refund_items WHERE sale_item_id = ?");
       const movesOf = this.db.prepare(
-        `SELECT product_id AS productId, qty_delta AS qty, value_minor AS value
+        `SELECT product_id AS productId, variant_id AS variantId, qty_delta AS qty, value_minor AS value
            FROM stock_movements WHERE sale_item_id = ? AND reason = 'sale'`,
       );
 
       let amount = 0;
       let tax = 0;
       let cogs = 0;
-      const lines: { item: ItemRow; qty: number; amount: number; tax: number; cogs: number; moves: { productId: string; qty: number; value: number }[] }[] = [];
+      const lines: { item: ItemRow; qty: number; amount: number; tax: number; cogs: number; moves: { productId: string; variantId?: string | null; qty: number; value: number }[] }[] = [];
       for (const l of input.lines) {
         const item = getItem.get(l.saleItemId) as ItemRow | undefined;
         if (!item || item.sale_id !== sale.id) throw new Error("That item is not on this sale");
@@ -182,12 +182,13 @@ export class RefundService {
         const lineCogs = part(item.cogs_minor);
 
         // What this line used from stock, exactly as the sale recorded it.
-        let moves: { productId: string; qty: number; value: number }[] = [];
+        let moves: { productId: string; variantId?: string | null; qty: number; value: number }[] = [];
         if (input.restock) {
           if (sale.linked === 1) {
-            const logged = movesOf.all(item.id) as { productId: string; qty: number; value: number }[];
+            const logged = movesOf.all(item.id) as { productId: string; variantId: string | null; qty: number; value: number }[];
             moves = logged.map((m) => ({
               productId: m.productId,
+              variantId: m.variantId,
               qty: -(cumulativeQty(m.qty, after, item.qty) - cumulativeQty(m.qty, before, item.qty)),
               value: -(cumulative(m.value, after, item.qty) - cumulative(m.value, before, item.qty)),
             }));
@@ -224,13 +225,13 @@ export class RefundService {
         "INSERT INTO refund_items (id, refund_id, sale_item_id, qty, amount_minor, tax_minor, cogs_minor, restocked) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       );
       const insMove = this.db.prepare(
-        `INSERT INTO stock_movements (id, product_id, qty_delta, reason, ref_type, ref_id, created_at, value_minor, sale_item_id)
-         VALUES (?, ?, ?, 'refund', 'refund', ?, ?, ?, ?)`,
+        `INSERT INTO stock_movements (id, product_id, qty_delta, reason, ref_type, ref_id, created_at, value_minor, sale_item_id, variant_id)
+         VALUES (?, ?, ?, 'refund', 'refund', ?, ?, ?, ?, ?)`,
       );
       for (const x of lines) {
         insItem.run(randomUUID(), refundId, x.item.id, x.qty, x.amount, x.tax, x.cogs, input.restock ? 1 : 0);
         for (const m of x.moves) {
-          if (m.qty !== 0 || m.value !== 0) insMove.run(randomUUID(), m.productId, m.qty, refundId, now, m.value, x.item.id);
+          if (m.qty !== 0 || m.value !== 0) insMove.run(randomUUID(), m.productId, m.qty, refundId, now, m.value, x.item.id, m.variantId ?? null);
         }
       }
 
