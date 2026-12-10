@@ -1,32 +1,114 @@
-# Owner phone view, release 1
+# Owner phone view
 
-A read-only window for the owner's phone. **Off by default**, runs in the same Electron process and database, no cloud, no tracking, no listener of its own.
+A read-only window for the owner's phone: today's sales, the day close, best sellers and low stock. It **cannot change anything** (no sales, prices, stock or staff) and does not show profit, cost, customers or PINs.
 
-## Turning it on
-Owner only (`settings.manage`): `getOwnerView`, `setOwnerView(enabled)`, `createOwnerPairing()`, `revokeOwnerDevice(id)`. Each change is audited (`ownerview.enable`, `.disable`, `.code`, `.revoke`). Switching off ends every phone's session at once.
+- **Off by default.** Nothing listens on the network until the owner switches it on.
+- It runs inside the Tillbase app on the shop computer and reads the shop's own data. There is no cloud service, no account and no tracking.
+- The shop computer must be on, with Tillbase open, for the phone to see anything.
 
-## Transport-neutral design
-`OwnerViewGateway.handle(request, clientKey)` takes one JSON request and returns one JSON result; it never throws. The transport (decided by the owner) only carries those two things and says who is asking (`clientKey`: an IP, a relay id, a Bluetooth address). `createOwnerViewGateway(db)` in `electron/owner-view.ts` is the one line to wire it.
+The first half of this page is for the owner (plain steps). The second half is for whoever sets it up or builds on it.
 
-| request | result |
-|---|---|
-| `{op:"pair", code, deviceName}` | `{deviceToken}` |
-| `{op:"signIn", deviceToken}` | `{session, expiresAt}` |
-| `{op:"signOut", session}` | `{}` |
-| `{op:"salesToday", session}` | takings so far today: counts, billed, refunded, net, by method (minor units) |
-| `{op:"dayClose", session, date?}` | the day-close figures and shifts (no profit, no cost) |
-| `{op:"topItems", session, date?, limit?}` | best sellers (limit 1-50) |
-| `{op:"lowStock", session}` | tracked items at or below reorder level |
+---
 
-Results are `{ok:true,data}` or `{ok:false, code, message, retryAfterSec?}` with codes `DISABLED`, `BAD_REQUEST`, `RATE_LIMITED`, `UNAUTHORIZED`, `PAIRING_INVALID`. Wrong credentials never say which part was wrong.
+## For the owner
 
-## Credentials
-- **Pairing code**: 9 digits made in the app, valid 5 minutes, one at a time, burned after 5 wrong tries, only a salted scrypt hash is stored.
-- **Device credential** `tbov1.<id>.<secret>`: 256-bit secret, only a salted scrypt hash is stored, constant-time compare, up to 10 phones, removable at any time.
-- **Session** `tbos.<random>`: 8 hours, memory only (gone on restart), tied to a device that must still be active on every call.
+### Open it on your phone, on the shop's WiFi
 
-## Limits and audit
-Failed pair or sign-in: 5 per client per 15 minutes locks that client 15 minutes; 30 across all clients locks everyone's unauthenticated steps for 5 minutes. Audit: pair, sign-in, every read, removal; refused attempts at most once a minute per client so guessing cannot flood the log.
+You need: the shop computer with Tillbase open, and a phone connected to **the same WiFi** as that computer.
 
-## Not in R1
-Writes of any kind, customer data, profit or cost, push notifications, any network listener or transport, TLS (the transport's job), remote revocation from the phone.
+1. **Switch it on.** On the shop computer, sign in as the owner and open *Settings, Phone view*. Turn **Phone view** on.
+2. **Allow the shop's WiFi.** In the same place, turn on **Let phones on this WiFi connect**. (If it stays off, only the computer itself can open the page. That is the safest setting and is right if you only plan to use a tunnel, see below.) The port number can stay as it is (8787).
+3. **Find the computer's address.** The page on the phone needs the computer's address on your WiFi, something like `192.168.1.20`.
+   - Windows: open *Settings, Network & internet, Wi-Fi*, click your network, and look for **IPv4 address**.
+   - Mac: open *System Settings, Network, Wi-Fi, Details* and look for **IP address**.
+4. **Allow it through the firewall, once.** The first time, Windows or macOS may ask whether Tillbase may accept connections. Allow it on **private networks** only (not public ones).
+5. **Open the page on the phone.** In the phone's browser, type `http://` then the address, then `:8787`, for example `http://192.168.1.20:8787`. You should see the Tillbase page asking for a code.
+6. **Pair the phone.** On the computer, in *Settings, Phone view*, press **Make a code**. Type that code on the phone, give the phone a name ("My phone") and press **Connect**. The code works for 5 minutes and only once.
+7. **Done.** The phone now shows today's sales. Pressing **Refresh** updates it. You can save the page to the phone's home screen.
+
+To stop a phone: *Settings, Phone view*, press **Remove** next to it. To stop everything: turn **Phone view** off.
+
+### Things to know
+
+- **Use it on a WiFi you trust.** On the shop's WiFi the page is plain `http`, so the numbers are not encrypted between the computer and the phone. Anyone who can join that WiFi could, with effort, watch them. Do not turn it on for a shared or public WiFi, and keep the shop WiFi password private.
+- The computer's address can change (after a router restart, for example). If the page stops opening, check the address again, or ask your router's settings to always give the computer the same address.
+- Five wrong tries in a row (a wrong code or an unknown phone) lock that device out for a while. This is on purpose.
+- Every pairing, sign-in and look at the numbers is written to the audit log, so you can see what happened.
+- If a phone is lost, remove it in *Settings, Phone view* straight away.
+
+---
+
+## Optional, owner's decision: use it away from the shop
+
+By default the phone view works only on the shop's WiFi. Seeing the numbers from outside the shop needs a way to reach the shop computer from the internet. **This is optional and is the owner's decision.** Tillbase does not set it up, does not use any online service of its own, and does not need it. If you do nothing, nothing is exposed.
+
+Two free options that other people use are below. They are separate products with their own terms, accounts and security; read their own instructions first, because the steps and menus change.
+
+**Whichever you choose:**
+- Turning on a tunnel makes the page reachable from outside the shop. The sign-in still needs a paired phone, but you are now relying on that and on the tunnel provider. If you are not sure, leave it off.
+- Remove old phones, and turn **Phone view** off when you do not need it.
+- Behind a tunnel every request reaches Tillbase from the computer itself, so Tillbase cannot tell phones apart by address. Wrong-code lock-outs then apply to all remote phones together (a stranger guessing can lock you out for a few minutes; they cannot get in by guessing).
+
+### Option 1: Tailscale (a private network for your own devices)
+
+Only devices you sign in to your own Tailscale account can reach the computer. Nothing is open to the whole internet.
+
+1. Install Tailscale on the shop computer and on your phone, and sign in with the same account on both.
+2. In Tillbase, *Settings, Phone view*: turn **Phone view** on. Leave **Let phones on this WiFi connect** off if you use Tailscale's `serve` feature (step 3, option A), or turn it on for step 3, option B.
+3. Either
+   - **A (recommended):** on the shop computer run `tailscale serve --bg 8787`. Tailscale then gives your devices a private `https://` address ending in `.ts.net`; open that on the phone. Check `tailscale serve --help` if the command has changed.
+   - **B:** turn on **Let phones on this WiFi connect**, and on the phone open `http://` followed by the computer's Tailscale address (shown in the Tailscale app, starts with `100.`) and `:8787`.
+4. Pair the phone as in the WiFi steps above.
+
+### Option 2: Cloudflare Tunnel (a public web address that points to the computer)
+
+This gives the page a web address anyone on the internet can open (they still need a paired phone to see numbers). Prefer Option 1 if you are unsure.
+
+1. Install Cloudflare's `cloudflared` on the shop computer (from Cloudflare's own site).
+2. In Tillbase, *Settings, Phone view*: turn **Phone view** on and leave **Let phones on this WiFi connect** off.
+3. For a quick, temporary test, run `cloudflared tunnel --url http://localhost:8787`. It prints an `https://` address; open it on the phone. The address changes each time. For a permanent address, follow Cloudflare's instructions for a named tunnel, which needs a free Cloudflare account and a domain.
+4. Pair the phone as above. When you finish, stop the `cloudflared` program: the tunnel closes.
+
+---
+
+## For developers
+
+### Pieces
+- `packages/core/src/owner-view.ts`: `OwnerViewService` (switches, devices, pairing), `OwnerViewGateway` (one JSON request in, one result out, never throws), `FailureLimiter`.
+- `packages/desktop/electron/owner-view-server.ts`: `OwnerViewServer`, the HTTP transport (plain `node:http`). `sync()` makes the listener match the settings; `close()` stops it. `main.ts` creates it, calls `sync()` at start-up and whenever the owner changes a setting (`ownerViewChanged` hook), and closes it on quit.
+- `packages/desktop/electron/owner-view-page.ts`: the small built-in page, used only when the portal's built folder is not there. Its folder is `TILLBASE_PORTAL_DIR`, else `resources/portal` (installed) or `packages/portal/dist` (development).
+
+### Settings (owner only, `settings.manage`, all audited)
+`getOwnerView()` returns `{enabled, port, lan, devices}`. `setOwnerView(enabled)`, `setOwnerViewNetwork(port, lan)` (port 1024 to 65535, default 8787; `lan` false binds `127.0.0.1`, true binds `0.0.0.0`), `createOwnerPairing()`, `revokeOwnerDevice(id)`. Audit actions: `ownerview.enable`, `.disable`, `.network`, `.code`, `.pair`, `.signin`, `.read`, `.denied`, `.revoke`. Switching off ends every session and stops the listener.
+
+### HTTP interface
+`POST /api/owner/<op>`, `Content-Type: application/json`, body up to 4 KB. A session goes in `Authorization: Bearer <session>` or in the body as `session`.
+
+| op | body | data |
+|---|---|---|
+| `pair` | `{code, deviceName}` | `{deviceToken}` |
+| `signIn` | `{deviceToken}` | `{session, expiresAt}` |
+| `signOut` | `{}` | `{}` |
+| `salesToday` | `{}` | counts, billed, refunded, net, by method (minor units) |
+| `dayClose` | `{date?}` | day-close figures and shifts (no profit or cost) |
+| `topItems` | `{date?, limit?}` | best sellers (limit 1 to 50) |
+| `lowStock` | `{}` | tracked items at or below reorder level |
+
+Replies are `{ok:true,data}` or `{ok:false, code, message, retryAfterSec?}`. Status codes: 200; 400 `BAD_REQUEST`; 401 `UNAUTHORIZED` or `PAIRING_INVALID`; 429 `RATE_LIMITED` (with `Retry-After`); 503 `DISABLED`; and 403 (foreign `Origin`), 404, 405, 413, 415 for malformed requests. Wrong credentials never say which part was wrong.
+
+`GET /` and its files serve the portal build (single-page app: unknown paths without a file extension get `index.html`; only known file types are sent; paths cannot leave the folder).
+
+### Security measures in place
+- Off by default; loopback unless the owner chooses the shop network.
+- No CORS headers, ever; a request carrying an `Origin` that is not the page's own is refused; preflight refused.
+- Headers on every response: a content-security policy (`default-src 'self'`, `frame-ancestors 'none'`), `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, same-origin resource and opener policies; `Cache-Control: no-store` on the API.
+- Header and request time-outs, a 4 KB body limit, at most 50 connections.
+- Credentials: pairing code of 9 digits (5 minutes, burned after 5 wrong tries), device credential `tbov1.<id>.<secret>` (256-bit secret, salted scrypt hash stored, up to 10 phones), session `tbos.<random>` (8 hours, memory only, tied to a device that must still be active on every call).
+- Failed pair or sign-in: 5 per client per 15 minutes locks that client for 15 minutes; 30 across all clients locks unauthenticated steps for 5 minutes. Refused attempts are audited at most once a minute per client.
+
+### Known limits
+- Plain HTTP. TLS is not built in; use a trusted WiFi or a tunnel that adds it.
+- Behind a tunnel or reverse proxy the client address is the proxy's, so the per-client lock-out is shared. Tillbase does not read `X-Forwarded-For`, because trusting it without knowing the proxy would let a caller pick its own address.
+- Read only. No writes, customer data, profit or cost, push notifications or remote revocation from the phone.
+- The built-in page shows amounts with two decimals and no currency symbol; the portal shows the shop's currency.
+- The server stops when the app closes. There is no background service.
