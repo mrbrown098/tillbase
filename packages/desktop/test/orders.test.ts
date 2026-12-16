@@ -16,7 +16,7 @@ async function signInAs(name: string, role: "manager" | "cashier") {
 }
 
 beforeEach(async () => {
-  api = createHandlers(openDatabase(":memory:"), "T1", () => 1_000_000);
+  api = createHandlers(openDatabase(":memory:"), "T1", Date.now);
   await api.setupOwner("Boss", "1111");
 });
 

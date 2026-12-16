@@ -72,7 +72,11 @@ function assertMoney(label: string, v: number, allowZero = true): void {
 
 /** A cashier's shift: starting float, cash in and out, and a counted close. */
 export class ShiftService {
-  constructor(private readonly db: Db) {}
+  constructor(
+    private readonly db: Db,
+    /** Where timestamps come from. The app passes its own clock; tests can freeze it. */
+    private readonly clock: () => Date = () => new Date(),
+  ) {}
 
   current(): Shift | undefined {
     const r = this.db.prepare(`${SELECT} WHERE s.status = 'open'`).get() as Row | undefined;
@@ -100,7 +104,7 @@ export class ShiftService {
         `INSERT INTO shifts (id, user_id, opened_at, opening_cash_minor, status)
          VALUES (?, ?, ?, ?, 'open')`,
       )
-      .run(id, userId, new Date().toISOString(), openingCashMinor);
+      .run(id, userId, this.clock().toISOString(), openingCashMinor);
     return this.mustGet(id);
   }
 
@@ -120,7 +124,7 @@ export class ShiftService {
         `INSERT INTO cash_movements (id, shift_id, user_id, amount_minor, reason, created_at, ref_type, ref_id)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(randomUUID(), shiftId, userId, amountMinor, reason.trim(), new Date().toISOString(), ref?.type ?? null, ref?.id ?? null);
+      .run(randomUUID(), shiftId, userId, amountMinor, reason.trim(), this.clock().toISOString(), ref?.type ?? null, ref?.id ?? null);
   }
 
   summary(shiftId: string): ShiftSummary {
@@ -190,7 +194,7 @@ export class ShiftService {
              expected_cash_minor = ?, variance_minor = ?, note = ? WHERE id = ?`,
         )
         .run(
-          new Date().toISOString(),
+          this.clock().toISOString(),
           countedCashMinor,
           expected,
           countedCashMinor - expected,

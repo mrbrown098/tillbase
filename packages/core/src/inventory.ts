@@ -23,7 +23,11 @@ export const tidy = (n: number): number => Math.round(n * 1e6) / 1e6;
  * reported in money.
  */
 export class InventoryService {
-  constructor(private readonly db: Db) {}
+  constructor(
+    private readonly db: Db,
+    /** Where timestamps come from. The app passes its own clock; tests can freeze it. */
+    private readonly clock: () => Date = () => new Date(),
+  ) {}
 
   stockOf(productId: string): number {
     const row = this.db
@@ -88,7 +92,7 @@ export class InventoryService {
         reason.trim(),
         ref?.type ?? null,
         ref?.id ?? null,
-        new Date().toISOString(),
+        this.clock().toISOString(),
         value,
         variant,
       );

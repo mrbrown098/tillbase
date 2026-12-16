@@ -19,7 +19,7 @@ async function makeStaff(name: string, role: "manager" | "cashier", pin = "2222"
 }
 
 beforeEach(() => {
-  clock = 1_000_000;
+  clock = Date.now(); // timestamps follow this clock, and the reports in these tests ask about today
   api = createHandlers(openDatabase(":memory:"), "T1", () => clock);
 });
 
