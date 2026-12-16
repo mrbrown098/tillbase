@@ -32,6 +32,8 @@ export interface PurchaseOrderLine {
   unitCostMinor: number;
   /** Ordered quantity at the agreed price. */
   orderedValueMinor: number;
+  /** True when this item keeps its stock per version: a delivery of it must say how much of each version arrived. */
+  variantStock: boolean;
 }
 
 export interface PurchaseOrderReceipt {
@@ -65,6 +67,8 @@ export interface PurchaseOrder {
   onOrderMinor: number;
 }
 
+export interface VersionQty { variantId: string; qty: number }
+
 export interface ReceiveInput {
   lines: {
     lineId: string;
@@ -72,6 +76,11 @@ export interface ReceiveInput {
     qty: number;
     /** What the supplier charged for this delivery of the line, if not qty x the agreed price. */
     costMinor?: number;
+    /**
+     * For an item that keeps its stock per version: how much of each version arrived. Required then (and must add up to `qty`);
+     * refused for an item that does not. The cost of the line is shared between the versions in proportion to their quantities.
+     */
+    versions?: VersionQty[];
   }[];
   /** Paid at the time of delivery. The rest is owed to the supplier. */
   paidMinor?: number;
@@ -180,7 +189,8 @@ export class PurchaseOrderService {
       if (!input.lines?.length) throw new Error("Choose what arrived");
 
       const seen = new Set<string>();
-      const items: { productId: string; qty: number; costMinor: number }[] = [];
+      const items: { productId: string; variantId?: string; qty: number; costMinor: number }[] = [];
+      const keepsVersions = this.db.prepare("SELECT variant_stock AS v FROM products WHERE id = ?");
       const booked: { line: PurchaseOrderLine; qty: number; costMinor: number }[] = [];
       for (const r of input.lines) {
         if (seen.has(r.lineId)) throw new Error("The same item is listed twice");
@@ -193,7 +203,29 @@ export class PurchaseOrderService {
         }
         const costMinor = r.costMinor ?? money(r.qty, line.unitCostMinor);
         if (!Number.isInteger(costMinor) || costMinor < 0) throw new Error("Cost must be a whole, non-negative amount");
-        items.push({ productId: line.productId, qty: r.qty, costMinor });
+        if ((keepsVersions.get(line.productId) as { v: number }).v === 1) {
+          const parts = r.versions ?? [];
+          if (!parts.length) throw new Error(`Say how much of each version of ${line.name} arrived`);
+          const ids = new Set<string>();
+          let sum = 0;
+          for (const v of parts) {
+            if (!v.variantId || ids.has(v.variantId)) throw new Error(`Each version of ${line.name} can be listed once`);
+            ids.add(v.variantId);
+            if (!Number.isFinite(v.qty) || !(v.qty > 0)) throw new Error("Quantity must be greater than zero");
+            sum += v.qty;
+          }
+          if (Math.abs(sum - r.qty) > EPS) throw new Error(`The versions of ${line.name} add up to ${tidy(sum)} ${line.unit}, but ${r.qty} ${line.unit} arrived`);
+          // Share the cost by quantity in whole minor units; the last version takes the remainder, so the parts always add up to the line.
+          let left = costMinor;
+          parts.forEach((v, i) => {
+            const share = i === parts.length - 1 ? left : Math.min(left, Math.round((costMinor * v.qty) / sum));
+            left -= share;
+            items.push({ productId: line.productId, variantId: v.variantId, qty: v.qty, costMinor: share });
+          });
+        } else {
+          if (r.versions?.length) throw new Error(`${line.name} does not keep stock per version`);
+          items.push({ productId: line.productId, qty: r.qty, costMinor });
+        }
         booked.push({ line, qty: r.qty, costMinor });
       }
 
@@ -232,10 +264,11 @@ export class PurchaseOrderService {
   }
 
   /** Receive everything still expected, at the agreed prices. */
-  receiveAll(orderId: string, opts: Omit<ReceiveInput, "lines"> = {}): PurchaseOrder {
+  receiveAll(orderId: string, opts: Omit<ReceiveInput, "lines"> & { versions?: Record<string, VersionQty[]> } = {}): PurchaseOrder {
     const order = this.mustGet(orderId);
-    const lines = order.lines.filter((l) => l.qtyRemaining > EPS).map((l) => ({ lineId: l.id, qty: l.qtyRemaining }));
-    return this.receive(orderId, { ...opts, lines });
+    const { versions, ...rest } = opts;
+    const lines = order.lines.filter((l) => l.qtyRemaining > EPS).map((l) => ({ lineId: l.id, qty: l.qtyRemaining, ...(versions?.[l.id] ? { versions: versions[l.id] } : {}) }));
+    return this.receive(orderId, { ...rest, lines });
   }
 
   /**
@@ -363,11 +396,11 @@ export class PurchaseOrderService {
     const lines = (
       this.db
         .prepare(
-          `SELECT l.id, l.product_id AS productId, p.name, p.unit, l.qty_ordered AS qo, l.qty_received AS qr, l.unit_cost_minor AS unitCostMinor
+          `SELECT l.id, l.product_id AS productId, p.name, p.unit, p.variant_stock AS vs, l.qty_ordered AS qo, l.qty_received AS qr, l.unit_cost_minor AS unitCostMinor
              FROM purchase_order_lines l JOIN products p ON p.id = l.product_id
             WHERE l.order_id = ? ORDER BY l.rowid`,
         )
-        .all(r.id) as { id: string; productId: string; name: string; unit: string; qo: number; qr: number; unitCostMinor: number }[]
+        .all(r.id) as { id: string; productId: string; name: string; unit: string; vs: number; qo: number; qr: number; unitCostMinor: number }[]
     ).map<PurchaseOrderLine>((l) => {
       const received = tidy(l.qr);
       return {
@@ -375,6 +408,7 @@ export class PurchaseOrderService {
         productId: l.productId,
         name: l.name,
         unit: l.unit,
+        variantStock: l.vs === 1,
         qtyOrdered: tidy(l.qo),
         qtyReceived: received,
         qtyRemaining: Math.max(0, tidy(l.qo - l.qr)),

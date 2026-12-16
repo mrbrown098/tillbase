@@ -15,7 +15,7 @@ Things found while building the owner phone view, stock per version, the benchma
 
 ## Documented limits (by design for now)
 
-- **Stock per version:** supplier-order receiving does not name versions; moving stock between versions is two adjustments; the CSV carries no per-version stock; items with recipes cannot keep stock per version.
+- **Stock per version:** moving stock between versions is two adjustments; the CSV carries no per-version stock; items with recipes cannot keep stock per version.
 - **Phone view:** plain HTTP (no TLS of its own), read only, one process (the server stops when the app closes).
 - **First-run script:** network (TCP 9100) printers only; the hidden PIN prompt relies on an undocumented readline internal.
 - **Private menu script:** makes no backup before `--apply` (the app's own import does).
