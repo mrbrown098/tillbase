@@ -19,6 +19,7 @@ import { Products } from "./Products";
 import { Purchases } from "./Purchases";
 import { Sales } from "./Sales";
 import { Settings } from "./Settings";
+import { OwnerViewSettings } from "./OwnerViewSettings";
 import { ShiftScreen } from "./Shift";
 import { ChangeOwnPin, Staff } from "./Staff";
 import { Team } from "./Team";
@@ -75,6 +76,7 @@ const groups: { title: string; tabs: Tab[] }[] = [
     title: "System",
     tabs: [
       { id: "settings", label: "Settings", needs: "settings.manage", icon: "M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M6 14v6" },
+      { id: "phoneview", label: "Phone view", needs: "settings.manage", icon: "M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM11 18h2" },
       { id: "backups", label: "Backups", needs: "settings.manage", icon: "M12 3v12M7 10l5 5 5-5M4 19h16" },
     ],
   },
@@ -243,6 +245,7 @@ function Shell() {
         {active === "team" && <Team />}
         {active === "staff" && <Staff />}
         {active === "settings" && <Settings />}
+        {active === "phoneview" && <OwnerViewSettings />}
         {active === "backups" && <Backups />}
       </main>
       {changingPin && <ChangeOwnPin onClose={() => setChangingPin(false)} />}
