@@ -1345,3 +1345,22 @@ tr.inactive td {
   .onb-review dt { grid-column: 1 / -1; font-size: 0.85rem; }
   .onb-head h1 { font-size: 1.2rem; }
 }
+
+/* ---- Refund screen ---- */
+.rf-lines { list-style: none; margin: 8px 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); }
+.rf-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 8px; border-top: 1px solid var(--line); }
+.rf-line:first-child { border-top: 0; }
+.rf-done { color: var(--muted); }
+.rf-name { display: flex; flex-direction: column; flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.rf-qty { display: flex; align-items: center; gap: 8px; }
+.rf-qty .input { width: 6rem; text-align: right; }
+.rf-field { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
+.rf-methods { border: 0; padding: 0; margin: 10px 0; display: flex; flex-direction: column; gap: 4px; }
+.rf-method { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.rf-method input { width: 20px; height: 20px; }
+.rf-total { font-size: 1.05rem; }
+.rf-ok { font-size: 1.1rem; }
+.rf .btn, .rf .input, .rf summary { min-height: 44px; }
+.rf summary { display: flex; align-items: center; cursor: pointer; }
+.rf .check { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
