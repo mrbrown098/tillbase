@@ -39,6 +39,11 @@ describe("synthetic fast-food demo seed", () => {
     expect(used.q).toBeGreaterThan(0);
   });
 
+  it("sells the deal with its chosen parts recorded", () => {
+    const parts = db.prepare("SELECT c.slot_name s, c.name n FROM sale_item_components c JOIN sale_items i ON i.id = c.sale_item_id WHERE i.product_id = ? ORDER BY c.rowid").all(ids.combo!) as { s: string; n: string }[];
+    expect(parts.map((x) => x.s)).toEqual(["Main", "Side", "Drink"]);
+  });
+
   it("uses only made-up names", () => {
     const all = (db.prepare("SELECT name FROM products").pluck().all() as string[]).join(" ").toLowerCase();
     for (const real of ["mcdonald", "kfc", "burger king", "big mac", "coca", "pepsi", "whopper"]) expect(all).not.toContain(real);

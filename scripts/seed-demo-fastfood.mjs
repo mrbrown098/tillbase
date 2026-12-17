@@ -108,7 +108,7 @@ export function seedFastFood(core, db) {
   }
   sales.checkout({ shiftId: shift.id, userId: cashier.id, lines: [{ productId: juice.id, variantId: jM.id, qty: 2 }, { productId: dessert.id, qty: 1 }], payments: cash, requestId: "demo-sale-juice" });
   const chosen = bundles.get(combo.id).slots.map((s) => ({ slotId: s.id, choiceId: s.choices.find((c) => c.isDefault).id }));
-  sales.checkout({ shiftId: shift.id, userId: cashier.id, lines: [{ productId: combo.id, qty: 1, bundle: chosen }], payments: cash, requestId: "demo-sale-combo" });
+  sales.checkout({ shiftId: shift.id, userId: cashier.id, lines: [{ productId: combo.id, qty: 1, components: chosen }], payments: cash, requestId: "demo-sale-combo" });
 
   return { ownerId: owner.id, cashierId: cashier.id, shiftId: shift.id, itemIds: { burgerA: burgerA.id, burgerB: burgerB.id, fries: fries.id, cola: cola.id, juice: juice.id, combo: combo.id, bites: bites.id, soldOut: special.id } };
 }
