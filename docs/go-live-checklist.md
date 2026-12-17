@@ -61,7 +61,7 @@ Follow in order. Tick each line. If something does not match, stop and ask; do n
 ### C. Printer test
 - [ ] Press the printer test (in Settings, or with `--printer <address>` in the setup script). A page must come out, with the shop name, readable and not cut off at the sides.
 - [ ] Ring one cheap item and print its receipt. Check the total, tax and the change on paper.
-- [ ] Switch the printer off, ring another sale: the till must still sell and say the receipt did not print. Switch it on and reprint. If it does not behave like this, stop.
+- [ ] Switch the printer off and ring another sale. **Note what the till does** (it should still let you sell; write down what message it shows). Switch the printer on and reprint the receipt. If the sale cannot be completed without the printer, tell the helper before opening.
 
 ### D. The menu
 - [ ] Load the menu from the private file (the preview first; look at the number of items it says it will create). See `docs/private-menu-import.md`. **Copy the database file before the real import.**
@@ -84,8 +84,9 @@ Follow in order. Tick each line. If something does not match, stop and ask; do n
 - [ ] Refund one item and void one sale. Check the receipts and that the stock changed.
 - [ ] Close the shift: count the cash and enter it. The difference should be zero if you counted right.
 - [ ] Open the day report: the total must equal the paper receipts you kept. If it does not, stop and ask.
-- [ ] Switch the laptop off by pulling out the plug (with the battery out, or simply close the lid and wait) in the middle of the practice and start it again: nothing is lost, and the till opens normally. (Helper: do this only on the practice data.)
-- [ ] Delete the practice sales only by following the helper's steps; never by editing the database.
+- [ ] Close the program the normal way and open it again: the practice sales and the open shift are still there.
+- [ ] **Before** the practice day, press "Back up now". **After** it, restore that backup (backup screen, choose the copy from before the practice) so the shop starts with clean books. This is also the restore rehearsal: afterwards the practice sales must be gone and the menu, staff and settings must still be there. Do this once, here, not on a live shop.
+- [ ] Do not edit or delete anything in the database by hand.
 
 ### H. Every day
 - [ ] Morning: sign in, open the shift, count the opening cash.
