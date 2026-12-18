@@ -1237,10 +1237,11 @@ export function createHandlers(
     },
 
     // ---- Menu, ingredients and recipes --------------------------------
-    async listItems(kind = "all") {
+    async listItems(kind = "all", opts = {}) {
       authorize("products.manage");
-      if (kind === "all") return withStock([...products.list({ kind: "product" }), ...products.list({ kind: "ingredient" })]);
-      return withStock(products.list({ kind }));
+      const includeInactive = opts.includeArchived === true; // archived items carry `active: false`
+      if (kind === "all") return withStock([...products.list({ kind: "product", includeInactive }), ...products.list({ kind: "ingredient", includeInactive })]);
+      return withStock(products.list({ kind, includeInactive }));
     },
     async getRecipe(productId) {
       authorize("products.manage");

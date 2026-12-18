@@ -832,7 +832,12 @@ export interface TillbaseApi {
   splitOrder(orderId: string, picks: { itemId: string; qty: number }[]): Promise<{ original: Order; created: Order }>;
 
   // Menu, ingredients and recipes
-  listItems(kind?: ItemKind): Promise<ProductWithStock[]>;
+  /**
+   * Manager: the menu and/or ingredients. Archived items are left out unless `includeArchived` is true; they then come
+   * back with `active: false`, so the catalogue screen can offer `restoreItem` on them. (Ingredients are not part of the item catalogue: archive and
+   * restore those with `updateProduct(id, { active })`.)
+   */
+  listItems(kind?: ItemKind, opts?: { includeArchived?: boolean }): Promise<ProductWithStock[]>;
   getRecipe(productId: string): Promise<Recipe>;
   setRecipe(productId: string, lines: { ingredientId: string; qty: number }[]): Promise<Recipe>;
   recipeCosts(): Promise<Record<string, number>>;
