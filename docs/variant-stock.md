@@ -18,7 +18,7 @@ An item made from a recipe cannot keep stock per version (its ingredients have n
 A deal item itself holds no stock. Selling a deal takes stock from each chosen part: the part's own recipe ingredients, or the part itself in the version the choice names when that part keeps stock per version. The sale snapshots the parts (`sale_item_components`), the stock check covers the whole cart, a partial refund returns the parts pro rata, and a void returns them all.
 
 ## Limits
-Stock transfers between versions are made with two adjustments. CSV import and export do not carry per-version stock.
+Stock transfers between versions are made with two adjustments. The catalogue CSV carries per-version stock only through its optional `version_stock` column (`docs/catalog-csv.md`); the older menu-item CSV does not.
 
 ## Receiving a supplier order
 

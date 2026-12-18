@@ -7,6 +7,8 @@ import { CategoryService } from "./categories.js";
 import { ItemCatalogService } from "./items.js";
 import { SELL_TYPES, type SellType, type VariantAxisValue } from "./types.js";
 import { VariantService } from "./variants.js";
+import { VariantStockService } from "./variant-stock.js";
+import { InventoryService } from "../inventory.js";
 import { axisKey, nowIso } from "./util.js";
 
 /**
@@ -62,6 +64,8 @@ export interface CatalogCsvResult {
   variantsCreated: number;
   variantsUpdated: number;
   categoriesCreated: number;
+  /** Rows whose `version_stock` changed a version's stock level (each is one stock adjustment, undone with the import). */
+  stockChanged: number;
   unchanged: number;
   skipped: number;
   failed: number;
@@ -94,6 +98,8 @@ export interface CatalogUndoResult {
   restored: number;
   /** Categories the import created that are in use now, so they stay. */
   kept: number;
+  /** Versions whose stock level was put back by reversing the import's stock adjustments. */
+  stockRestored: number;
 }
 
 type Entity = "category" | "product" | "variant";
@@ -120,9 +126,12 @@ const FIELD_ALIASES: Record<string, string[]> = {
   track_stock: ["track_stock", "track_inventory", "manage_stock"],
   active: ["active", "is_active"],
   available: ["available"],
+  version_stock: ["version_stock", "stock_per_version", "variant_stock"],
 };
 const ALIAS_TO_FIELD = new Map<string, string>();
 for (const [field, names] of Object.entries(FIELD_ALIASES)) for (const n of names) ALIAS_TO_FIELD.set(n, field);
+
+const tidy = (n: number): number => Math.round(n * 1e6) / 1e6;
 
 const stripUpdated = (json: string | null): string | null => {
   if (json === null) return null;
@@ -159,21 +168,26 @@ export class CatalogCsvService {
     return formatCsv(rows, { bom: opts.bom });
   }
 
-  private header(axes: number): string[] {
+  private header(axes: number, withVersionStock = false): string[] {
     const h = ["item_id", "item", "category", "sell_type", "unit", "tax_percent", "track_stock"];
     for (let i = 1; i <= axes; i++) h.push(`option${i}_name`, `option${i}_value`);
     h.push("sku", "barcode", "price", "cost", "active", "available");
+    if (withVersionStock) h.push("version_stock");
     return h;
   }
 
-  exportCsv(opts: { bom?: boolean; delimiter?: string } = {}): string {
+  /**
+   * `versionStock` adds the optional `version_stock` column: the stock level of each version of an item that keeps stock per version
+   * (blank for every other row). Off by default, so an export is the same as before unless it is asked for.
+   */
+  exportCsv(opts: { bom?: boolean; delimiter?: string; versionStock?: boolean } = {}): string {
     const catPath = this.categoryPaths();
     const prods = this.db
-      .prepare("SELECT id, name, unit, category_id, price_minor, cost_minor, tax_rate_bp, track_stock, sku, barcode, active, sell_type, available FROM products WHERE kind = 'product' ORDER BY lower(name), rowid")
-      .all() as { id: string; name: string; unit: string; category_id: string | null; price_minor: number; cost_minor: number; tax_rate_bp: number; track_stock: number; sku: string | null; barcode: string | null; active: number; sell_type: string; available: number }[];
+      .prepare("SELECT id, name, unit, category_id, price_minor, cost_minor, tax_rate_bp, track_stock, sku, barcode, active, sell_type, available, variant_stock FROM products WHERE kind = 'product' ORDER BY lower(name), rowid")
+      .all() as { variant_stock: number; id: string; name: string; unit: string; category_id: string | null; price_minor: number; cost_minor: number; tax_rate_bp: number; track_stock: number; sku: string | null; barcode: string | null; active: number; sell_type: string; available: number }[];
     const allVariants = this.db
-      .prepare("SELECT product_id, name, sku, barcode, price_minor, cost_minor, axes_json, active, available FROM variants ORDER BY product_id, sort, lower(name), rowid")
-      .all() as { product_id: string; name: string; sku: string | null; barcode: string | null; price_minor: number; cost_minor: number; axes_json: string; active: number; available: number }[];
+      .prepare("SELECT id, product_id, name, sku, barcode, price_minor, cost_minor, axes_json, active, available FROM variants ORDER BY product_id, sort, lower(name), rowid")
+      .all() as { id: string; product_id: string; name: string; sku: string | null; barcode: string | null; price_minor: number; cost_minor: number; axes_json: string; active: number; available: number }[];
     const byProduct = new Map<string, typeof allVariants>();
     let axes = 1;
     for (const v of allVariants) {
@@ -185,19 +199,24 @@ export class CatalogCsvService {
     const money = (n: number) => (n / 100).toFixed(2);
     const tax = (bp: number) => String(bp / 100);
     const yn = (n: number) => (n === 1 ? "yes" : "no");
-    const out: (string | number)[][] = [this.header(axes)];
+    const out: (string | number)[][] = [this.header(axes, opts.versionStock === true)];
+    const stockOf = new Map<string, number>();
+    if (opts.versionStock) {
+      for (const r of this.db.prepare("SELECT variant_id AS v, SUM(qty_delta) AS q FROM stock_movements WHERE variant_id IS NOT NULL GROUP BY variant_id").all() as { v: string; q: number }[]) stockOf.set(r.v, tidy(r.q));
+    }
+    const extra = (on: boolean, variantId?: string): string[] => (opts.versionStock ? [on && variantId ? String(stockOf.get(variantId) ?? 0) : ""] : []);
     for (const p of prods) {
       const head = [p.id, p.name, p.category_id ? catPath.get(p.category_id) ?? "" : "", p.sell_type, p.unit, tax(p.tax_rate_bp), yn(p.track_stock)];
       const vs = byProduct.get(p.id);
       if (!vs) {
-        out.push([...head, ...new Array(axes * 2).fill(""), p.sku ?? "", p.barcode ?? "", money(p.price_minor), money(p.cost_minor), yn(p.active), yn(p.available)]);
+        out.push([...head, ...new Array(axes * 2).fill(""), p.sku ?? "", p.barcode ?? "", money(p.price_minor), money(p.cost_minor), yn(p.active), yn(p.available), ...extra(false)]);
         continue;
       }
       for (const v of vs) {
         const ax = JSON.parse(v.axes_json) as VariantAxisValue[];
         const cells: string[] = [];
         for (let i = 0; i < axes; i++) cells.push(ax[i]?.axis ?? "", ax[i]?.value ?? "");
-        out.push([...head, ...cells, v.sku ?? "", v.barcode ?? "", money(v.price_minor), money(v.cost_minor), yn(p.active === 1 && v.active === 1 ? 1 : 0), yn(p.available === 1 && v.available === 1 ? 1 : 0)]);
+        out.push([...head, ...cells, v.sku ?? "", v.barcode ?? "", money(v.price_minor), money(v.cost_minor), yn(p.active === 1 && v.active === 1 ? 1 : 0), yn(p.available === 1 && v.available === 1 ? 1 : 0), ...extra(p.variant_stock === 1, v.id)]);
       }
     }
     return formatCsv(out, { bom: opts.bom, delimiter: opts.delimiter });
@@ -220,7 +239,7 @@ export class CatalogCsvService {
   importCsv(text: string, opts: CatalogCsvOptions = {}): CatalogCsvResult {
     const dryRun = opts.dryRun === true;
     const result: CatalogCsvResult = {
-      dryRun, rowsTotal: 0, itemsCreated: 0, itemsUpdated: 0, variantsCreated: 0, variantsUpdated: 0, categoriesCreated: 0,
+      dryRun, rowsTotal: 0, itemsCreated: 0, itemsUpdated: 0, variantsCreated: 0, variantsUpdated: 0, categoriesCreated: 0, stockChanged: 0,
       unchanged: 0, skipped: 0, failed: 0, rows: [], issues: [], nothingWritten: true, batchId: null,
     };
     const delimiter = opts.delimiter ?? detectDelimiter(text);
@@ -242,7 +261,7 @@ export class CatalogCsvService {
     const updateExisting = opts.updateExisting ?? true;
 
     const run = () => {
-      const ctx = new Run(this.db, this.products, this.categories, this.items, this.variants, mapped, decimalComma, updateExisting);
+      const ctx = new Run(this.db, this.products, this.categories, this.items, this.variants, mapped, decimalComma, updateExisting, newBatchId);
       dataRows.forEach((cells, i) => {
         const rowNo = i + 2;
         const label = ctx.labelOf(cells);
@@ -266,20 +285,22 @@ export class CatalogCsvService {
       result.variantsCreated = ctx.counts.variantsCreated;
       result.variantsUpdated = ctx.counts.variantsUpdated;
       result.categoriesCreated = ctx.counts.categoriesCreated;
+      result.stockChanged = ctx.counts.stockChanged;
       return ctx;
     };
 
     // Preview and import share `run`. A preview, and an import with errors in "abort" mode, are rolled back.
     // (Errors are only known after the rows ran, so the abort case rolls back by throwing.)
     let batchId: string | null = null;
+    const newBatchId = randomUUID(); // the import's stock adjustments carry it, so undo can find them
     try {
       this.db.transaction(() => {
         const ctx = run();
         const bad = result.failed > 0 && onError === "abort";
         if (dryRun || bad) throw new Rollback();
         const changes = ctx.changes();
-        if (changes.length > 0) {
-          batchId = randomUUID();
+        if (changes.length > 0 || result.stockChanged > 0) {
+          batchId = newBatchId;
           this.db
             .prepare("INSERT INTO menu_import_batches (id, created_at, user_id, user_name, file_name, rows_total, created, updated, skipped, backup_name) VALUES (?,?,?,?,?,?,?,?,?,?)")
             .run(batchId, nowIso(), opts.user?.id ?? null, opts.user?.name ?? null, (opts.fileName ?? "").slice(0, 120) || null, dataRows.length,
@@ -361,12 +382,29 @@ export class CatalogCsvService {
         if (stripUpdated(now) !== stripUpdated(c.after_json)) clashes.push(`${this.labelOf(c.entity, c.after_json)} was changed after the import`);
         else if (c.action === "created" && this.isUsed(c.entity, c.entity_id, changedVariants)) clashes.push(`${this.labelOf(c.entity, c.after_json)} has been used since the import`);
       }
+      // Stock this import set: refused when that version's stock has moved since (a sale, a delivery, a count), because putting it back would undo those.
+      const moved = this.db.prepare("SELECT product_id AS productId, variant_id AS variantId, SUM(qty_delta) AS qty, MAX(rowid) AS lastRow FROM stock_movements WHERE ref_type = 'csv_import' AND ref_id = ? GROUP BY product_id, variant_id")
+        .all(batch.id) as { productId: string; variantId: string | null; qty: number; lastRow: number }[];
+      for (const m of moved) {
+        const later = this.db.prepare("SELECT 1 FROM stock_movements WHERE product_id = ? AND variant_id IS ? AND rowid > ? LIMIT 1").get(m.productId, m.variantId, m.lastRow);
+        if (later) {
+          const nm = (this.db.prepare("SELECT name FROM products WHERE id = ?").get(m.productId) as { name: string } | undefined)?.name ?? "An item";
+          const vn = m.variantId ? (this.db.prepare("SELECT name FROM variants WHERE id = ?").get(m.variantId) as { name: string } | undefined)?.name : undefined;
+          clashes.push(`The stock of ${nm}${vn ? ` (${vn})` : ""} has changed since the import`);
+        }
+      }
       if (clashes.length > 0) {
         const shown = clashes.slice(0, 5).join("; ");
         throw new Error(`This import can no longer be undone: ${shown}${clashes.length > 5 ? ` (and ${clashes.length - 5} more)` : ""}.`);
       }
 
-      let removed = 0, restored = 0, kept = 0;
+      let removed = 0, restored = 0, kept = 0, stockRestored = 0;
+      const inventory = new InventoryService(this.db);
+      for (const m of moved) {
+        if (Math.abs(m.qty) < 1e-9) continue;
+        inventory.adjust(m.productId, tidy(-m.qty), "csv import undone", { type: "csv_undo", id: batch.id }, undefined, m.variantId);
+        stockRestored++;
+      }
       const order: Entity[] = ["variant", "product"];
       // Created rows go in dependency order (variants, then items, then categories, deepest category first).
       for (const entity of order) {
@@ -399,7 +437,7 @@ export class CatalogCsvService {
       // Items whose variants came or went must agree with their variants again.
       for (const c of changes) if (c.entity === "product" && c.action === "updated") this.variants.syncProduct(c.entity_id);
       this.db.prepare("UPDATE menu_import_batches SET undone_at = ? WHERE id = ?").run(nowIso(), batch.id);
-      return { batchId: batch.id, removed, restored, kept };
+      return { batchId: batch.id, removed, restored, kept, stockRestored };
     })();
   }
 
@@ -448,7 +486,9 @@ interface Touch { entity: Entity; id: string; action: "created" | "updated"; bef
 
 /** The state of one import while it runs: caches, what each item looked like in the file, and what changed. */
 class Run {
-  readonly counts = { itemsCreated: 0, itemsUpdated: 0, variantsCreated: 0, variantsUpdated: 0, categoriesCreated: 0 };
+  readonly counts = { itemsCreated: 0, itemsUpdated: 0, variantsCreated: 0, variantsUpdated: 0, categoriesCreated: 0, stockChanged: 0 };
+  private readonly inventory: InventoryService;
+  private readonly versionStock: VariantStockService;
   private readonly namesToIds = new Map<string, string[]>();
   private readonly seen = new Map<string, ItemSeen>();
   private readonly firstTouch = new Map<string, Touch>();
@@ -465,7 +505,10 @@ class Run {
     private readonly h: MappedHeader,
     private readonly decimalComma: boolean,
     private readonly updateExisting: boolean,
+    private readonly batchId: string,
   ) {
+    this.inventory = new InventoryService(db);
+    this.versionStock = new VariantStockService(db);
     for (const r of db.prepare("SELECT id, name FROM products WHERE kind = 'product'").all() as { id: string; name: string }[]) {
       const k = r.name.trim().toLowerCase();
       this.namesToIds.set(k, [...(this.namesToIds.get(k) ?? []), r.id]);
@@ -506,6 +549,16 @@ class Run {
     } catch (e) {
       throw new RowError(`${field === "price" ? "Price" : "Cost"}: ${e instanceof Error ? e.message : String(e)}`, field);
     }
+  }
+
+  /** The `version_stock` cell: a stock level, zero or more. undefined when the cell is empty or the file has no such column. */
+  private stockLevel(cells: string[]): number | undefined {
+    const raw = this.cell(cells, "version_stock");
+    if (!raw) return undefined;
+    const text = this.decimalComma ? raw.replace(/\./g, "").replace(",", ".") : raw.replace(/,/g, "");
+    const n = /^\d+(\.\d+)?$/.test(text) ? Number(text) : NaN;
+    if (!Number.isFinite(n) || n > 1e9) throw new RowError(`version_stock: "${raw}" is not a stock level (a number, zero or more)`, "version_stock");
+    return tidy(n);
   }
 
   private yesNo(cells: string[], field: "active" | "available" | "track_stock"): boolean | undefined {
@@ -582,6 +635,8 @@ class Run {
     const category = this.cell(cells, "category");
     const unit = this.cell(cells, "unit");
     const trackStock = this.yesNo(cells, "track_stock");
+    const stockLevel = this.stockLevel(cells);
+    if (stockLevel !== undefined && axes.length === 0) throw new RowError("version_stock is for the versions of an item; this item has none", "version_stock");
     const taxRaw = this.cell(cells, "tax_percent");
     const sellRaw = this.cell(cells, "sell_type");
     let sellType: SellType | undefined;
@@ -691,6 +746,18 @@ class Run {
         if (action !== "create") action = "create";
       }
       this.variants.syncProduct(productId);
+      if (stockLevel !== undefined) {
+        const variantId = (this.variants.findByAxes(productId, axes) ?? { id: "" }).id;
+        const p = this.db.prepare("SELECT name, variant_stock AS isOn FROM products WHERE id = ?").get(productId) as { name: string; isOn: number };
+        if (p.isOn !== 1) throw new RowError(`${p.name} does not keep stock per version yet. Switch that on for the item (Stock) before giving version stock in a file`, "version_stock");
+        const have = this.versionStock.get(productId).variants.find((v) => v.id === variantId)?.stock ?? 0;
+        const delta = tidy(stockLevel - have);
+        if (delta !== 0) {
+          this.inventory.adjust(productId, delta, "csv import", { type: "csv_import", id: this.batchId }, undefined, variantId);
+          this.rowCounts.stockChanged++;
+          if (action === "unchanged") { action = "update"; this.rowCounts.variantsUpdated++; }
+        }
+      }
     }
 
     this.rowSeen.push([key, first ?? { row: rowNo, category, sellType: sellRaw, unit, tax: taxRaw, track: this.cell(cells, "track_stock"), mode }]);
