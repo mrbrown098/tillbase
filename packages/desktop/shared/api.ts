@@ -68,6 +68,7 @@ import type {
   PurchaseOrderInput,
   PurchaseOrderStatus,
   ReceiveInput,
+  VersionQty,
   SupplierStatement,
   Recipe,
   LowStockItem,

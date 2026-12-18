@@ -18,4 +18,17 @@ An item made from a recipe cannot keep stock per version (its ingredients have n
 A deal item itself holds no stock. Selling a deal takes stock from each chosen part: the part's own recipe ingredients, or the part itself in the version the choice names when that part keeps stock per version. The sale snapshots the parts (`sale_item_components`), the stock check covers the whole cart, a partial refund returns the parts pro rata, and a void returns them all.
 
 ## Limits
-Receiving a supplier order (`purchase-orders`) does not name versions yet, so an item that keeps stock per version has to be received as a purchase with a version. Stock transfers between versions are made with two adjustments. CSV import and export do not carry per-version stock.
+Stock transfers between versions are made with two adjustments. CSV import and export do not carry per-version stock.
+
+## Receiving a supplier order
+
+A supplier-order line for an item that keeps stock per version is marked `variantStock: true`. When it is received, each line says how much of each version arrived:
+
+```
+receivePurchaseOrder(orderId, { lines: [{ lineId, qty: 10, versions: [{ variantId: "<S>", qty: 6 }, { variantId: "<L>", qty: 4 }] }] })
+```
+
+- `versions` is required for such a line and must add up to `qty`; each version may be listed once and must belong to the item. For any other item it is refused.
+- The line's cost (`costMinor`, or quantity times the agreed price) is shared between the versions in proportion to quantity, in whole minor units, the last version taking the remainder so the parts add up to the line exactly. Average cost stays per item.
+- Partial deliveries are split one by one. A delivery with any bad line books nothing.
+- `PurchaseOrderService.receiveAll(orderId, { versions: { [lineId]: [...] } })` takes the same split per line.

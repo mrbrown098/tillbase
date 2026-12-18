@@ -78,3 +78,22 @@ describe("supplier orders through the app's API", () => {
     await expect(api.supplierStatement("Metro")).rejects.toThrow(/permission/);
   });
 });
+
+describe("supplier orders for items that keep stock per version", () => {
+  it("takes the split through the app's API, from the drawer too, and refuses it without one", async () => {
+    const a = await api.createProduct({ name: "Item A", priceMinor: 500, trackStock: true });
+    const S = await api.saveVariant({ productId: a.id, axes: [{ axis: "Size", value: "S" }], priceMinor: 400 });
+    const L = await api.saveVariant({ productId: a.id, axes: [{ axis: "Size", value: "L" }], priceMinor: 600 });
+    await api.recordPurchase({ items: [{ productId: a.id, qty: 2, costMinor: 200 }] });
+    await api.enableVariantStock(a.id, [{ variantId: S.id, qty: 1 }, { variantId: L.id, qty: 1 }]);
+    await api.openShift(10_000);
+    const o = await api.createPurchaseOrder({ supplier: "Metro", lines: [{ productId: a.id, qty: 6, unitCostMinor: 100 }] });
+    expect(o.lines[0]!.variantStock).toBe(true);
+    await expect(api.receivePurchaseOrder(o.id, { lines: [{ lineId: o.lines[0]!.id, qty: 6 }] })).rejects.toThrow(/Say how much of each version/);
+    const got = await api.receivePurchaseOrder(o.id, { lines: [{ lineId: o.lines[0]!.id, qty: 6, versions: [{ variantId: S.id, qty: 2 }, { variantId: L.id, qty: 4 }] }], paidMinor: 600 }, true);
+    expect(got.status).toBe("received");
+    const v = await api.getVariantStock(a.id);
+    expect(v.variants.map((x) => [x.name, x.stock])).toEqual(expect.arrayContaining([["S", 3], ["L", 5]]));
+    expect(v.total).toBe(8);
+  });
+});
