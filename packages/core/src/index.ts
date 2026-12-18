@@ -78,7 +78,7 @@ export { backupDatabase } from "./backup.js";
 export { OrderService, orderTypes, orderTypeLabel, kitchenStatuses } from "./orders.js";
 export type { Modifier, ModifierInput, Order, OrderInput, OrderItem, OrderType, KitchenStatus, KitchenTicket } from "./orders.js";
 export {
-  BackupManager, backupNamePattern, checkFolder, copyBackupToFolder, listBackups, readBackupConfig,
+  BackupManager, backupNamePattern, preUpdateNamePattern, checkFolder, copyBackupToFolder, listBackups, readBackupConfig,
   restoreFromBackup, writeBackupConfig,
 } from "./backup.js";
 export type {
@@ -146,3 +146,4 @@ export {
 } from "./pricing/quote.js";
 export { loadQuoteContext, quoteLine } from "./pricing/context.js";
 export * from "./owner-view.js";
+export * from "./pre-update-backup.js";

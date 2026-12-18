@@ -78,6 +78,8 @@ Follow in order. Tick each line. If something does not match, stop and ask; do n
 - [ ] Write down where the second place is. Show the owner how to restore, but do not restore on the live shop unless something is really wrong.
 - [ ] Every evening the owner closes the day (see H) and checks that the backup message shows no warning.
 
+- [ ] **Updating later:** install the newer version over the old one, then open Tillbase. Before it upgrades the data it saves a copy called "before update" in the backup list. Do not delete it. If the new version misbehaves, the helper can restore that copy (the backup screen, "before update") and reinstall the older version. If Tillbase says it could not make the copy, close it, free some space on the laptop, and open it again. Update at the end of a day, never in the middle of service.
+
 ### G. A practice day (before real customers)
 - [ ] Open the shift with the opening cash. Count the drawer first.
 - [ ] Ring: one single item paid in cash with change; one by card; one deal with a choice; one sized drink; one item with an add-on.
