@@ -99,7 +99,7 @@ function cleanUnit(v: string | undefined, fallback: string): string {
 }
 
 export class ProductService {
-  constructor(private readonly db: Db) {}
+  constructor(private readonly db: Db, private readonly clock: () => Date = () => new Date()) {}
 
   create(input: NewProduct): Product {
     const name = input.name?.trim();
@@ -110,7 +110,7 @@ export class ProductService {
     assertMoney("costMinor", input.costMinor ?? 0);
     assertMoney("taxRateBp", input.taxRateBp ?? 0);
 
-    const now = new Date().toISOString();
+    const now = this.clock().toISOString();
     const id = randomUUID();
     const cost = input.costMinor ?? 0;
     try {
@@ -194,7 +194,7 @@ export class ProductService {
           next.trackStock ? 1 : 0,
           next.reorderLevel,
           next.active ? 1 : 0,
-          new Date().toISOString(),
+          this.clock().toISOString(),
           id,
         );
     } catch (e) {

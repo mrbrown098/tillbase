@@ -74,7 +74,7 @@ export class UserService {
           `INSERT INTO users (id, name, role, pin_salt, pin_hash, active, created_at, pin_length)
            VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
         )
-        .run(id, name, input.role, salt, hashPin(input.pin, salt), new Date().toISOString(), input.pin.length);
+        .run(id, name, input.role, salt, hashPin(input.pin, salt), new Date(this.now()).toISOString(), input.pin.length);
     } catch (e) {
       if (e instanceof Error && e.message.includes("UNIQUE")) {
         throw new Error("A staff member with this name already exists");

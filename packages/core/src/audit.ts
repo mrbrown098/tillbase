@@ -57,7 +57,8 @@ function redact(v: unknown, depth = 0): unknown {
 
 /** The trail of who did what. Written by the app next to the action itself; read only by the owner. */
 export class AuditService {
-  constructor(private readonly db: Db) {}
+  /** `clock` is the app's one clock (default: the real time), the same one the sale and stock services use. */
+  constructor(private readonly db: Db, private readonly clock: () => Date = () => new Date()) {}
 
   /** Add one entry. Call it inside the transaction of the action it describes, so both happen or neither does. */
   record(e: AuditInput): number {
@@ -69,7 +70,7 @@ export class AuditService {
     }
     const r = this.db
       .prepare("INSERT INTO audit_log (at, user_id, user_name, action, entity, entity_id, summary, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(new Date().toISOString(), e.userId ?? null, e.userName ?? null, e.action, e.entity, e.entityId ?? null, e.summary.slice(0, 300), detail);
+      .run(this.clock().toISOString(), e.userId ?? null, e.userName ?? null, e.action, e.entity, e.entityId ?? null, e.summary.slice(0, 300), detail);
     return Number(r.lastInsertRowid);
   }
 

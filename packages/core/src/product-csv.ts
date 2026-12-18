@@ -246,9 +246,9 @@ export class ProductCsvService {
   private readonly products: ProductService;
   private readonly inventory: InventoryService;
 
-  constructor(private readonly db: Db) {
-    this.products = new ProductService(db);
-    this.inventory = new InventoryService(db);
+  constructor(private readonly db: Db, clock: () => Date = () => new Date()) {
+    this.products = new ProductService(db, clock);
+    this.inventory = new InventoryService(db, clock);
   }
 
   /** A header row plus two examples, to hand to someone filling in their list. */
