@@ -114,7 +114,7 @@ void app.whenReady().then(() => {
   });
   void ownerViewServer.sync();
   registerIpc(
-    createHandlers(db, "T1", Date.now, { backup, backups, afterRestore, dbPath: path, afterShiftClose: quietBackup, files, reportOutput, ads, updates, appVersion: app.getVersion(), printing: { listSystem }, ownerViewChanged: () => void ownerViewServer.sync() }),
+    createHandlers(db, "T1", Date.now, { backup, backups, afterRestore, dbPath: path, afterShiftClose: quietBackup, files, reportOutput, ads, updates, appVersion: app.getVersion(), printing: { listSystem }, ownerViewChanged: () => ownerViewServer.sync(), ownerViewState: () => ({ listening: ownerViewServer.address(), problem: ownerViewServer.problem() }) }),
   );
   createWindow();
 

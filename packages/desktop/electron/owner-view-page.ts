@@ -1,8 +1,8 @@
 /**
  * A small built-in page for the owner phone view, served only when the portal's built folder is not there.
  * It follows the page rules of the server (no inline script or style, no external files) and writes server
- * data with textContent, never as HTML. Amounts arrive in minor units and are shown with two decimals;
- * the portal shows the shop's own currency.
+ * data with textContent, never as HTML. Amounts arrive in minor units and are shown with two decimals
+ * and the shop's currency code.
  */
 const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -38,7 +38,8 @@ const js = `(() => {
   const $ = (id) => document.getElementById(id);
   const KEY = "tillbase.owner.device";
   let session = null;
-  const money = (n) => (n / 100).toFixed(2);
+  let cur = "";
+  const money = (n) => (n / 100).toFixed(2) + (cur ? " " + cur : "");
   const say = (t) => { $("msg").textContent = t || ""; };
   const store = { get: () => { try { return localStorage.getItem(KEY); } catch { return null; } }, set: (v) => { try { v === null ? localStorage.removeItem(KEY) : localStorage.setItem(KEY, v); } catch { /* storage blocked: sign in again next time */ } } };
   async function call(op, body) {
@@ -54,6 +55,7 @@ const js = `(() => {
   async function load() {
     say("");
     const [t, top, low, close] = await Promise.all([call("salesToday"), call("topItems", { limit: 5 }), call("lowStock"), call("dayClose")]);
+    cur = t.currency || "";
     $("date").textContent = t.date;
     rows($("today"), [["Sales", String(t.salesCount)], ["Billed", money(t.billedMinor)], ["Refunds", money(t.refundedMinor)], ["Net takings", money(t.netTakingsMinor)], ...Object.entries(t.receivedByMethod).map(([m, v]) => ["Received, " + m, money(v)])]);
     list($("top"), top.items.map((i) => [i.name + " x " + i.qty, money(i.totalMinor)]));

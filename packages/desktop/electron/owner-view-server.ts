@@ -46,6 +46,7 @@ export class OwnerViewServer {
   private server: Server | null = null;
   private listening: { host: string; port: number } | null = null;
   private busy: Promise<void> = Promise.resolve();
+  private trouble: string | null = null;
 
   constructor(private readonly opts: OwnerViewServerOptions) {}
 
@@ -54,9 +55,21 @@ export class OwnerViewServer {
     return this.listening;
   }
 
+  /** Why the listener could not start the last time, in plain words, or null. */
+  problem(): string | null {
+    return this.trouble;
+  }
+
   /** Make the listener match the settings: start, stop or move it. Calls are queued, so rapid changes are safe. */
   sync(): Promise<void> {
-    this.busy = this.busy.then(() => this.apply()).catch((e) => this.opts.log?.(`Phone view: ${(e as Error).message}`));
+    this.busy = this.busy.then(() => this.apply()).catch((e: NodeJS.ErrnoException) => {
+      this.opts.log?.(`Phone view: ${e.message}`);
+      const port = this.opts.config().port;
+      this.trouble = e.code === "EADDRINUSE" ? `Port ${port} is already used by another program. Choose a different port.`
+        : e.code === "EACCES" ? `This computer does not allow using port ${port}. Choose a different port.`
+        : e.code === "EADDRNOTAVAIL" ? "This computer's network address is not available right now. Check the network and try again."
+        : "The phone view could not start. Try a different port.";
+    });
     return this.busy;
   }
 
@@ -68,6 +81,7 @@ export class OwnerViewServer {
   private async apply(): Promise<void> {
     const c = this.opts.config();
     const host = c.lan ? "0.0.0.0" : "127.0.0.1";
+    this.trouble = null;
     if (!c.enabled) return this.stop();
     if (this.listening && this.listening.host === host && this.listening.port === c.port) return;
     await this.stop();

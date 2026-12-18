@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { networkInterfaces } from "node:os";
 import {
   CategoryService,
   ItemCatalogService,
@@ -11,6 +12,7 @@ import {
   BundleService,
   AvailabilityService,
   OwnerViewService,
+  type OwnerViewStatus,
   VariantStockService,
   rulesFor,
   unavailableReason,
@@ -108,7 +110,9 @@ export function createHandlers(
     dbPath?: string;
     afterShiftClose?: () => void;
     /** Called after the owner changes the phone view settings, so the listener can start, stop or move. */
-    ownerViewChanged?: () => void;
+    ownerViewChanged?: () => void | Promise<void>;
+    /** Where the phone view is really listening now, and why it could not start, if that is so. */
+    ownerViewState?: () => { listening: { host: string; port: number } | null; problem: string | null };
     /** Sponsor line and update check, supplied by the Electron main process (tests pass fakes). */
     ads?: { current: () => Promise<AdView | null>; open: (id: string) => Promise<void> };
     updates?: { check: (force?: boolean) => Promise<UpdateInfo | null>; openDownload: () => Promise<void> };
@@ -143,6 +147,17 @@ export function createHandlers(
   const bundles = new BundleService(db);
   const availability = new AvailabilityService(db);
   const ownerView = new OwnerViewService(db, now);
+  /** The settings status plus what the app knows about the listener: is it up, why not, and what to type on the phone. */
+  const ownerViewStatus = (): OwnerViewStatus => {
+    const st = ownerView.status();
+    const state = hooks.ownerViewState?.();
+    if (!state) return st;
+    const l = state.listening;
+    const urls = !l ? [] : l.host === "0.0.0.0"
+      ? Object.values(networkInterfaces()).flat().filter((i) => i && i.family === "IPv4" && !i.internal).map((i) => `http://${i!.address}:${l.port}`)
+      : [`http://127.0.0.1:${l.port}`];
+    return { ...st, listening: l !== null, problem: state.problem, urls };
+  };
   const variantStock = new VariantStockService(db);
   const itemsCat = new ItemCatalogService(db);
   const templatesCat = new TemplateService(db);
@@ -500,7 +515,7 @@ export function createHandlers(
     // ---- Owner phone view (the owner manages it here; the phone itself talks to the gateway) ----
     async getOwnerView() {
       authorize("settings.manage");
-      return ownerView.status();
+      return ownerViewStatus();
     },
     async setOwnerView(enabled) {
       const user = authorize("settings.manage");
@@ -509,8 +524,8 @@ export function createHandlers(
         ownerView.setEnabled(enabled === true);
         if (was !== (enabled === true)) note(user, { action: enabled ? "ownerview.enable" : "ownerview.disable", entity: "owner_view", summary: enabled ? "Switched the owner phone view on" : "Switched the owner phone view off" });
       })();
-      hooks.ownerViewChanged?.();
-      return ownerView.status();
+      await hooks.ownerViewChanged?.();
+      return ownerViewStatus();
     },
     async setOwnerViewNetwork(port, lan) {
       const user = authorize("settings.manage");
@@ -521,8 +536,8 @@ export function createHandlers(
           note(user, { action: "ownerview.network", entity: "owner_view", summary: `Phone view: port ${after.port}, ${after.lan ? "other devices on the shop's WiFi may connect" : "this computer only"}`, detail: { before, after } });
         }
       })();
-      hooks.ownerViewChanged?.();
-      return ownerView.status();
+      await hooks.ownerViewChanged?.();
+      return ownerViewStatus();
     },
     async createOwnerPairing() {
       const user = authorize("settings.manage");
@@ -538,7 +553,7 @@ export function createHandlers(
         const before = ownerView.devices().find((d) => d.id === deviceId);
         const d = ownerView.revoke(deviceId);
         if (before && !before.revokedAt) note(user, { action: "ownerview.revoke", entity: "owner_view", entityId: deviceId, summary: `Removed phone: ${d.name}` });
-        return ownerView.status();
+        return ownerViewStatus();
       })();
     },
     async getAvailability(productId) {

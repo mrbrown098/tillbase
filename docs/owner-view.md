@@ -79,7 +79,7 @@ This gives the page a web address anyone on the internet can open (they still ne
 - `packages/desktop/electron/owner-view-page.ts`: the small built-in page, used only when the portal's built folder is not there. Its folder is `TILLBASE_PORTAL_DIR`, else `resources/portal` (installed) or `packages/portal/dist` (development).
 
 ### Settings (owner only, `settings.manage`, all audited)
-`getOwnerView()` returns `{enabled, port, lan, devices}`. `setOwnerView(enabled)`, `setOwnerViewNetwork(port, lan)` (port 1024 to 65535, default 8787; `lan` false binds `127.0.0.1`, true binds `0.0.0.0`), `createOwnerPairing()`, `revokeOwnerDevice(id)`. Audit actions: `ownerview.enable`, `.disable`, `.network`, `.code`, `.pair`, `.signin`, `.read`, `.denied`, `.revoke`. Switching off ends every session and stops the listener.
+`getOwnerView()` returns `{enabled, port, lan, devices, listening, problem, urls}`: `listening` says whether the listener is really up, `problem` says in plain words why not (for example the port is taken), and `urls` are the addresses to type on the phone (this computer's only, or each of its network addresses when the shop-network option is on). The set calls return the same status after the listener has been brought up or stopped. `setOwnerView(enabled)`, `setOwnerViewNetwork(port, lan)` (port 1024 to 65535, default 8787; `lan` false binds `127.0.0.1`, true binds `0.0.0.0`), `createOwnerPairing()`, `revokeOwnerDevice(id)`. Audit actions: `ownerview.enable`, `.disable`, `.network`, `.code`, `.pair`, `.signin`, `.read`, `.denied`, `.revoke`. Switching off ends every session and stops the listener.
 
 ### HTTP interface
 `POST /api/owner/<op>`, `Content-Type: application/json`, body up to 4 KB. A session goes in `Authorization: Bearer <session>` or in the body as `session`.
@@ -89,9 +89,9 @@ This gives the page a web address anyone on the internet can open (they still ne
 | `pair` | `{code, deviceName}` | `{deviceToken}` |
 | `signIn` | `{deviceToken}` | `{session, expiresAt}` |
 | `signOut` | `{}` | `{}` |
-| `salesToday` | `{}` | counts, billed, refunded, net, by method (minor units) |
-| `dayClose` | `{date?}` | day-close figures and shifts (no profit or cost) |
-| `topItems` | `{date?, limit?}` | best sellers (limit 1 to 50) |
+| `salesToday` | `{}` | `currency` (the shop's code from settings, such as `USD`), counts, billed, refunded, net, by method (minor units) |
+| `dayClose` | `{date?}` | `currency` and the day-close figures and shifts (no profit or cost) |
+| `topItems` | `{date?, limit?}` | `currency` and best sellers (limit 1 to 50) |
 | `lowStock` | `{}` | tracked items at or below reorder level |
 
 Replies are `{ok:true,data}` or `{ok:false, code, message, retryAfterSec?}`. Status codes: 200; 400 `BAD_REQUEST`; 401 `UNAUTHORIZED` or `PAIRING_INVALID`; 429 `RATE_LIMITED` (with `Retry-After`); 503 `DISABLED`; and 403 (foreign `Origin`), 404, 405, 413, 415 for malformed requests. Wrong credentials never say which part was wrong.
@@ -110,5 +110,5 @@ Replies are `{ok:true,data}` or `{ok:false, code, message, retryAfterSec?}`. Sta
 - Plain HTTP. TLS is not built in; use a trusted WiFi or a tunnel that adds it.
 - Behind a tunnel or reverse proxy the client address is the proxy's, so the per-client lock-out is shared. Tillbase does not read `X-Forwarded-For`, because trusting it without knowing the proxy would let a caller pick its own address.
 - Read only. No writes, customer data, profit or cost, push notifications or remote revocation from the phone.
-- The built-in page shows amounts with two decimals and no currency symbol; the portal shows the shop's currency.
+- Amounts are minor units; the page shows them with two decimals plus the currency code. A currency that does not use two decimals (such as JPY) would be shown wrongly, as everywhere else in the app today.
 - The server stops when the app closes. There is no background service.

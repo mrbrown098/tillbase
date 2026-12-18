@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { request } from "node:http";
+import { createServer as listen } from "node:net";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,7 +29,10 @@ beforeEach(async () => {
     portalDir: () => portalDir,
   });
   changed = 0;
-  api = createHandlers(db, "T1", Date.now, { ownerViewChanged: () => { changed++; void server.sync(); } });
+  api = createHandlers(db, "T1", Date.now, {
+    ownerViewChanged: () => { changed++; return server.sync(); },
+    ownerViewState: () => ({ listening: server.address(), problem: server.problem() }),
+  });
   await api.setupOwner("Boss", "1111");
   await api.openShift(10_000);
 });
@@ -98,6 +102,58 @@ describe("owner phone view over HTTP: switches", () => {
   });
 });
 
+describe("owner phone view: what the settings screen needs", () => {
+  it("gives the screen everything in one status: switches, devices, listening, problem and the addresses to type", async () => {
+    const off = await api.getOwnerView();
+    expect(off).toMatchObject({ enabled: false, port: 8787, lan: false, devices: [], listening: false, problem: null, urls: [] });
+    const on = await api.setOwnerView(true); // the status is returned after the listener has been brought up
+    expect(on).toMatchObject({ enabled: true, listening: true, problem: null });
+    expect(on.urls).toEqual([`http://127.0.0.1:${server.address()!.port}`]);
+    const lan = await api.setOwnerViewNetwork(52000, true);
+    expect(lan.listening).toBe(true);
+    for (const u of lan.urls!) expect(u).toMatch(/^http:\/\/\d+\.\d+\.\d+\.\d+:\d+$/);
+    expect(lan.urls!.every((u) => !u.includes("127.0.0.1"))).toBe(true);
+    expect((await api.setOwnerView(false))).toMatchObject({ enabled: false, listening: false, urls: [] });
+  });
+  it("lists phones with name, dates and removed state; a code is a string with an expiry; removing a phone ends its session", async () => {
+    await on();
+    const { code, expiresAt } = await api.createOwnerPairing();
+    expect(code).toMatch(/^\d{3}-\d{3}-\d{3}$/);
+    expect(new Date(expiresAt).getTime()).toBeGreaterThan(Date.now());
+    const { deviceToken } = (await post("pair", { code, deviceName: "Phone A" })).json().data;
+    const { session } = (await post("signIn", { deviceToken })).json().data;
+    const status = await api.getOwnerView();
+    expect(status.devices).toHaveLength(1);
+    expect(status.devices[0]).toMatchObject({ name: "Phone A", revokedAt: null });
+    expect(status.devices[0]!.createdAt).toBeTruthy();
+    expect(status.devices[0]!.lastUsedAt).toBeTruthy();
+    const after = await api.revokeOwnerDevice(status.devices[0]!.id);
+    expect(after.devices[0]!.revokedAt).toBeTruthy();
+    expect((await post("salesToday", {}, { Authorization: `Bearer ${session}` })).status).toBe(401);
+    expect((await post("signIn", { deviceToken })).status).toBe(401);
+  });
+  it("says in plain words when the port is taken, then recovers on another port", async () => {
+    const blocker = listen();
+    await new Promise<void>((ok) => blocker.listen(0, "127.0.0.1", ok));
+    const taken = (blocker.address() as { port: number }).port;
+    const busy = new OwnerViewServer({ gateway: createOwnerViewGateway(db), config: () => ({ enabled: true, port: taken, lan: false }) });
+    try {
+      await busy.sync();
+      expect(busy.address()).toBeNull();
+      expect(busy.problem()).toMatch(/Port \d+ is already used by another program/);
+    } finally { await busy.close(); await new Promise((ok) => blocker.close(ok)); }
+  });
+  it("needs the owner for all of it", async () => {
+    await api.createStaff({ name: "Mo", pin: "3333", role: "manager" });
+    await api.logout();
+    await api.login((await api.loginUsers()).find((u) => u.name === "Mo")!.id, "3333");
+    await expect(api.getOwnerView()).rejects.toThrow();
+    await expect(api.createOwnerPairing()).rejects.toThrow();
+    await expect(api.revokeOwnerDevice("x")).rejects.toThrow();
+    await expect(api.setOwnerView(true)).rejects.toThrow();
+  });
+});
+
 describe("owner phone view over HTTP: endpoints", () => {
   it("pairs, signs in and reads today's sales, top items, low stock and day close as JSON", async () => {
     const p = await api.createProduct({ name: "Item A", priceMinor: 500, taxRateBp: 1_000, trackStock: false });
@@ -108,8 +164,11 @@ describe("owner phone view over HTTP: endpoints", () => {
     expect(today.status).toBe(200);
     expect(today.headers["content-type"]).toMatch(/application\/json/);
     expect(today.headers["cache-control"]).toBe("no-store");
-    expect(today.json().data).toMatchObject({ salesCount: 1, billedMinor: 1_100 });
-    expect((await post("topItems", { limit: 3 }, auth)).json().data.items).toEqual([{ name: "Item A", qty: 2, totalMinor: 1_100 }]);
+    expect(today.json().data).toMatchObject({ currency: "USD", salesCount: 1, billedMinor: 1_100 });
+    expect((await post("topItems", { limit: 3 }, auth)).json().data).toMatchObject({ currency: "USD", items: [{ name: "Item A", qty: 2, totalMinor: 1_100 }] });
+    await api.updateSettings({ currency: "pkr" }); // the label follows the shop's setting, upper-cased
+    expect((await post("salesToday", {}, auth)).json().data.currency).toBe("PKR");
+    expect((await post("dayClose", {}, auth)).json().data.currency).toBe("PKR");
     expect((await post("lowStock", {}, auth)).status).toBe(200);
     expect((await post("dayClose", {}, auth)).json().data.netTakingsMinor).toBe(1_100);
     // The session may also travel in the body.
