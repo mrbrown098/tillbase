@@ -40,34 +40,60 @@ To stop a phone: *Settings, Phone view*, press **Remove** next to it. To stop ev
 
 ## Optional, owner's decision: use it away from the shop
 
-By default the phone view works only on the shop's WiFi. Seeing the numbers from outside the shop needs a way to reach the shop computer from the internet. **This is optional and is the owner's decision.** Tillbase does not set it up, does not use any online service of its own, and does not need it. If you do nothing, nothing is exposed.
+> **Read this first.**
+> - This is **optional**. Tillbase works fully without it, and if you do nothing, nothing is exposed.
+> - **The shop computer must be switched on, awake, connected to the internet, and Tillbase must be open** (with the tunnel program running) for your phone to see anything. If the computer is off or asleep, the phone shows an error. Nothing is stored anywhere else; there is no copy online.
+> - It is the **owner's decision**. Tillbase does not set it up, uses no online service of its own, and does not track anything. The tunnel programs below are separate products with their own accounts, terms and security. Their menus change, so follow their own instructions where these differ.
+> - Do not do this if you are not comfortable keeping the computer's Windows or macOS updated and its login password private.
 
-Two free options that other people use are below. They are separate products with their own terms, accounts and security; read their own instructions first, because the steps and menus change.
+Two free options are described. **Tailscale is the safer one** (only your own devices can reach the computer). **Cloudflare Tunnel** gives a public web address that anyone could open, though they still need a paired phone to see numbers.
 
-**Whichever you choose:**
-- Turning on a tunnel makes the page reachable from outside the shop. The sign-in still needs a paired phone, but you are now relying on that and on the tunnel provider. If you are not sure, leave it off.
-- Remove old phones, and turn **Phone view** off when you do not need it.
-- With the tunnel switched on in Tillbase's settings (see "Tunnel mode" below), each phone gets its own wrong-code lock-out. Anyone guessing can still make the whole phone view refuse new sign-ins for a few minutes after 30 wrong tries across all phones; they cannot get in by guessing.
+### Before you start (both options)
+
+1. On the shop computer, sign in to Tillbase as the owner and open *Settings, Phone view*. Turn **Phone view** on.
+2. Leave **Let phones on this WiFi connect** off unless you also want the phone to work on the shop WiFi. (For outside use it is not needed.)
+3. Pair your phone **while you are in the shop** on the shop WiFi (steps 1 to 6 above) if you can. Then the phone already holds its key.
 
 ### Option 1: Tailscale (a private network for your own devices)
 
-Only devices you sign in to your own Tailscale account can reach the computer. Nothing is open to the whole internet.
+Only devices you sign in to your own Tailscale account can reach the computer.
 
-1. Install Tailscale on the shop computer and on your phone, and sign in with the same account on both.
-2. In Tillbase, *Settings, Phone view*: turn **Phone view** on. Leave **Let phones on this WiFi connect** off if you use Tailscale's `serve` feature (step 3, option A), or turn it on for step 3, option B.
-3. Either
-   - **A (recommended):** on the shop computer run `tailscale serve --bg 8787`. Tailscale then gives your devices a private `https://` address ending in `.ts.net`; open that on the phone. Check `tailscale serve --help` if the command has changed.
-   - **B:** turn on **Let phones on this WiFi connect**, and on the phone open `http://` followed by the computer's Tailscale address (shown in the Tailscale app, starts with `100.`) and `:8787`.
-4. Pair the phone as in the WiFi steps above.
+1. Make a free account at tailscale.com. Install Tailscale on the shop computer and on your phone, and sign in with the **same account** on both.
+2. On the shop computer, open a terminal (Windows: *Start*, type `PowerShell`, open it. Mac: *Terminal*) and run:
+   `tailscale serve --bg 8787`
+   Tailscale prints an address like `https://shop-pc.tail1234.ts.net`. That is your tunnel address. (If the command is not recognised, the Tailscale instructions for "Tailscale Serve" show the current form.)
+3. In Tillbase, *Settings, Phone view, Tunnel*, type the name part of that address (`shop-pc.tail1234.ts.net`; pasting the whole `https://` address is fine) and press **Save**. Leave the two time limits as they are unless you want a phone signed out sooner.
+4. On the phone, with Tailscale switched on, open the address in the browser. You should see the Tillbase page.
+5. If you did not pair the phone in the shop: on the computer press **Make a code**, type it on the phone, name the phone and press **Connect**.
+
+To stop: run `tailscale serve reset` on the computer, or switch Tailscale off. Also clear the Tunnel box in Tillbase.
 
 ### Option 2: Cloudflare Tunnel (a public web address that points to the computer)
 
-This gives the page a web address anyone on the internet can open (they still need a paired phone to see numbers). Prefer Option 1 if you are unsure.
+This needs a free Cloudflare account **and a web domain you own** (a few dollars a year) for a stable address. Cloudflare's quick test address changes each time, and Tillbase must be told the address, so it is not practical for daily use.
 
-1. Install Cloudflare's `cloudflared` on the shop computer (from Cloudflare's own site).
-2. In Tillbase, *Settings, Phone view*: turn **Phone view** on and leave **Let phones on this WiFi connect** off.
-3. For a quick, temporary test, run `cloudflared tunnel --url http://localhost:8787`. It prints an `https://` address; open it on the phone. The address changes each time. For a permanent address, follow Cloudflare's instructions for a named tunnel, which needs a free Cloudflare account and a domain.
-4. Pair the phone as above. When you finish, stop the `cloudflared` program: the tunnel closes.
+1. Make a free Cloudflare account and add your domain to it (Cloudflare explains how).
+2. Install `cloudflared` on the shop computer from Cloudflare's own site.
+3. Follow Cloudflare's guide "Create a locally-managed tunnel" (or the dashboard's *Zero Trust, Networks, Tunnels*). Point a name such as `shop.yourdomain.com` at **`http://localhost:8787`**. Do **not** change the "Host header" setting; leave it as Cloudflare sets it.
+4. Make the tunnel start with the computer if you want it always available (Cloudflare's guide calls this installing `cloudflared` as a service).
+5. In Tillbase, *Settings, Phone view, Tunnel*, type `shop.yourdomain.com` and press **Save**.
+6. On the phone, open `https://shop.yourdomain.com`. Pair it with a code from the computer if it has not been paired yet.
+
+To stop: stop the `cloudflared` service on the computer and clear the Tunnel box in Tillbase.
+
+### If the phone shows an error
+
+- **"Not allowed" or nothing loads:** the name typed in Tillbase's Tunnel box must be exactly the address on the phone, without `https://` or a slash at the end. Check for a typo.
+- **"This phone was removed. Connect it again."** The phone was removed in Tillbase, or its key was lost. Make a new code and pair again.
+- **Works in the shop but not outside:** is the shop computer on, awake, online, with Tillbase and the tunnel program running? Power-saving "sleep" is the usual reason; set the computer not to sleep while plugged in.
+- **"Too many tries":** wait a few minutes. A phone that is wrongly typing a code is locked on its own; other phones are not affected.
+
+### Good habits
+
+- Remove old phones in *Settings, Phone view*, and turn **Phone view** off when you do not need it.
+- A phone is signed out after the number of hours you choose (default 8) and after being unused for a while (default 2 hours). It signs in again by itself using its key, so this does not bother you. Lower the numbers if you share the phone.
+- A lost phone: remove it in *Settings, Phone view* straight away. It stops working immediately.
+- Anyone guessing can still make the phone view refuse new sign-ins for a few minutes after many wrong tries from many places; they cannot get in by guessing. Phones already signed in keep working.
 
 ---
 
