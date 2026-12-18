@@ -148,6 +148,8 @@ export class PurchaseOrderService {
   constructor(
     private readonly db: Db,
     private readonly purchases: PurchaseService = new PurchaseService(db),
+    /** Where timestamps come from. The app passes its own clock; tests can freeze it. */
+    private readonly clock: () => Date = () => new Date(),
   ) {}
 
   create(input: PurchaseOrderInput): PurchaseOrder {
@@ -168,7 +170,7 @@ export class PurchaseOrderService {
           `INSERT INTO purchase_orders (id, number, supplier, reference, note, status, user_id, created_at)
            VALUES (?, ?, ?, ?, ?, 'open', ?, ?)`,
         )
-        .run(id, next, supplier, input.reference?.trim() || null, input.note?.trim() || null, input.userId ?? null, new Date().toISOString());
+        .run(id, next, supplier, input.reference?.trim() || null, input.note?.trim() || null, input.userId ?? null, this.clock().toISOString());
       const ins = this.db.prepare(
         "INSERT INTO purchase_order_lines (id, order_id, product_id, qty_ordered, unit_cost_minor) VALUES (?, ?, ?, ?, ?)",
       );
@@ -241,7 +243,7 @@ export class PurchaseOrderService {
         userId: input.userId,
       });
 
-      const now = new Date().toISOString();
+      const now = this.clock().toISOString();
       const receiptId = randomUUID();
       this.db
         .prepare("INSERT INTO purchase_order_receipts (id, order_id, purchase_id, user_id, created_at) VALUES (?, ?, ?, ?, ?)")
@@ -282,7 +284,7 @@ export class PurchaseOrderService {
       if (order.status === "received") throw new Error(`${order.code} was received in full, so it cannot be cancelled`);
       this.db
         .prepare("UPDATE purchase_orders SET status = 'cancelled', cancelled_at = ?, cancel_reason = ? WHERE id = ?")
-        .run(new Date().toISOString(), reason?.trim() || null, orderId);
+        .run(this.clock().toISOString(), reason?.trim() || null, orderId);
     })();
     return this.mustGet(orderId);
   }
