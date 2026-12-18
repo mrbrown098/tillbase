@@ -3,12 +3,12 @@ import type { Employee, Payslip, PayrollPreviewLine } from "@tillbase/core";
 import type { RosterEntry } from "../../shared/api";
 import { api } from "./api";
 import { useApp } from "./context";
-import { isoDay, minorToInput, parseMoney, periods } from "./format";
+import { formatClock, isoDay, minorToInput, parseMoney, periods } from "./format";
 import { Modal } from "./Modal";
 
 const payLabel = { monthly: "per month", daily: "per day", hourly: "per hour" } as const;
 const hm = (min: number) => `${Math.floor(min / 60)}h ${String(min % 60).padStart(2, "0")}m`;
-const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+const clock = (iso: string) => formatClock(iso);
 
 export function Team() {
   const { can } = useApp();
