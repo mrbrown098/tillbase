@@ -140,7 +140,8 @@ export function createHandlers(
     };
   } = {},
 ): TillbaseApi {
-  const products = new ProductService(db);
+  const clock = () => new Date(now()); // the one clock for timestamps and availability
+  const products = new ProductService(db, clock);
   const categoriesCat = new CategoryService(db);
   const optionsCat = new OptionService(db);
   const variantsCat = new VariantService(db);
@@ -170,7 +171,6 @@ export function createHandlers(
   };
   const nameOfItem = (id: string) => itemsCat.get(id)?.name ?? "an item";
   const capped = <T,>(rows: T[], n = 200) => ({ rows: rows.slice(0, n), more: Math.max(0, rows.length - n) });
-  const clock = () => new Date(now()); // the one clock for timestamps and availability
   const inventory = new InventoryService(db, clock);
   const sales = new SaleService(db, receiptPrefix, clock);
   const reports = new ReportService(db);
@@ -180,16 +180,16 @@ export function createHandlers(
   const recipes = new RecipeService(db);
   const purchases = new PurchaseService(db, clock);
   const purchaseOrders = new PurchaseOrderService(db, purchases, clock);
-  const expenses = new ExpenseService(db);
-  const labour = new LabourService(db);
+  const expenses = new ExpenseService(db, clock);
+  const labour = new LabourService(db, clock);
   const finance = new FinanceService(db);
-  const dayClose = new DayCloseService(db);
+  const dayClose = new DayCloseService(db, clock);
   const accounting = new AccountingExportService(db);
   const orders = new OrderService(db, receiptPrefix, clock);
-  const productCsv = new ProductCsvService(db);
-  const customers = new CustomerService(db);
+  const productCsv = new ProductCsvService(db, clock);
+  const customers = new CustomerService(db, clock);
   const refunds = new RefundService(db, clock);
-  const audit = new AuditService(db);
+  const audit = new AuditService(db, clock);
   /** Write one line of the audit trail. Call it inside the transaction of the thing it describes. */
   const note = (user: User | null, e: Omit<AuditInput, "userId" | "userName">) =>
     audit.record({ ...e, userId: user?.id ?? null, userName: user?.name ?? null });

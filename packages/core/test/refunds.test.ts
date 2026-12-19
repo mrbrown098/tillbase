@@ -2,7 +2,7 @@ import Database from "better-sqlite3";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   CustomerService, FinanceService, InventoryService, ProductService, RecipeService, RefundService, SaleService, ShiftService,
-  UserService, can, migrate, migrations, openDatabase, type Db,
+  UserService, can, dates, migrate, migrations, openDatabase, type Db,
 } from "../src/index.js";
 
 let db: Db;
@@ -271,7 +271,7 @@ describe("refunds in profit and loss", () => {
     const id = s.items[0]!.id;
     refunds.refund({ saleId: s.id, lines: [{ saleItemId: id, qty: 1 }], reason: "a", restock: true, method: "cash" }, ctx());
     refunds.refund({ saleId: s.id, lines: [{ saleItemId: id, qty: 1 }], reason: "b", restock: false, method: "cash" }, ctx());
-    const today = new Date().toISOString().slice(0, 10);
+    const today = dates.localDate(); // the shop's day, not the UTC date (they differ for some hours every day)
     const pl = new FinanceService(db).profitAndLoss(today, today);
     // two burgers refunded: revenue 44,000 - 22,000 = 22,000; tax 4,400 - 2,200 = 2,200
     // cost: 16,000 less the one restocked burger (4,000) = 12,000; the dropped one stays a cost

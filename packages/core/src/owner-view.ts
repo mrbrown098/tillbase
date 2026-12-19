@@ -98,7 +98,7 @@ export function normalizeTunnelHost(input: string): string {
 export class OwnerViewService {
   private readonly audit: AuditService;
   constructor(private readonly db: Db, private readonly now: () => number = Date.now) {
-    this.audit = new AuditService(db);
+    this.audit = new AuditService(db, () => new Date(now()));
   }
 
   isEnabled(): boolean {
@@ -251,7 +251,7 @@ export class OwnerViewGateway {
 
   constructor(private readonly db: Db, private readonly now: () => number = Date.now) {
     this.svc = new OwnerViewService(db, now);
-    this.audit = new AuditService(db);
+    this.audit = new AuditService(db, () => new Date(now()));
     this.perClient = new FailureLimiter(now, 5, 15 * 60_000, 15 * 60_000);
     this.overall = new FailureLimiter(now, 30, 15 * 60_000, 5 * 60_000);
   }

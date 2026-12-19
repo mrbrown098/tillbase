@@ -239,7 +239,7 @@ export class OrderService {
     const id = randomUUID();
     const cust = this.customerFor(input.customerId);
     this.db.transaction(() => {
-      const date = localDate();
+      const date = localDate(this.clock());
       const token =
         (this.db.prepare("SELECT COALESCE(MAX(token), 0) AS t FROM orders WHERE token_date = ?").get(date) as { t: number }).t + 1;
       this.db
@@ -574,7 +574,7 @@ export class OrderService {
 
       const newId = randomUUID();
       const now = this.clock().toISOString();
-      const date = localDate();
+      const date = localDate(this.clock());
       const token =
         (this.db.prepare("SELECT COALESCE(MAX(token), 0) AS t FROM orders WHERE token_date = ?").get(date) as { t: number }).t + 1;
       const userId = opts.userId ?? (this.db.prepare("SELECT user_id FROM orders WHERE id = ?").get(orderId) as { user_id: string | null }).user_id;

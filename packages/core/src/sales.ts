@@ -548,12 +548,12 @@ export class SaleService {
       // The customer's ledger: points used, wallet spent, points earned.
       if (cust) {
         const post = (account: "points" | "wallet", delta: number, reason: "earn" | "redeem" | "spend") => {
-          if (delta !== 0) postLedger(this.db, { customerId: cust!.id, account, delta, reason, saleId, userId: input.userId });
+          if (delta !== 0) postLedger(this.db, { customerId: cust!.id, account, delta, reason, saleId, userId: input.userId }, this.clock);
         };
         post("points", -redeem, "redeem");
         post("wallet", -walletWanted, "spend");
         post("points", earned, "earn");
-        if (onAccount > 0) postLedger(this.db, { customerId: cust.id, account: "credit", delta: onAccount, reason: "credit_sale", saleId, userId: input.userId });
+        if (onAccount > 0) postLedger(this.db, { customerId: cust.id, account: "credit", delta: onAccount, reason: "credit_sale", saleId, userId: input.userId }, this.clock);
       }
       return saleId;
     });
@@ -584,7 +584,7 @@ export class SaleService {
         )
         .run(reason.trim(), now, saleId);
       // Give back points and wallet money the sale used, and take back the points it earned.
-      reverseSaleLedger(this.db, saleId);
+      reverseSaleLedger(this.db, saleId, undefined, this.clock);
 
       const original = this.db
         .prepare(

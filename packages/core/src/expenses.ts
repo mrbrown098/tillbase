@@ -62,7 +62,7 @@ const SELECT = `SELECT e.*, c.name AS category FROM expenses e JOIN expense_cate
 
 /** Running costs: rent, electricity, gas, packaging and so on. */
 export class ExpenseService {
-  constructor(private readonly db: Db) {}
+  constructor(private readonly db: Db, private readonly clock: () => Date = () => new Date()) {}
 
   categories(): ExpenseCategory[] {
     return (
@@ -92,7 +92,7 @@ export class ExpenseService {
     if (!Number.isInteger(input.amountMinor) || input.amountMinor <= 0) {
       throw new Error("Amount must be a positive whole amount");
     }
-    const spentOn = input.spentOn ?? localDate();
+    const spentOn = input.spentOn ?? localDate(this.clock());
     assertDate("Date", spentOn);
     const cat = this.db
       .prepare("SELECT id FROM expense_categories WHERE id = ? AND active = 1")
@@ -113,7 +113,7 @@ export class ExpenseService {
         spentOn,
         input.method ?? "cash",
         input.userId ?? null,
-        new Date().toISOString(),
+        this.clock().toISOString(),
       );
     return this.mustGet(id);
   }
@@ -125,7 +125,7 @@ export class ExpenseService {
     if (e.voided) throw new Error("That expense is already cancelled");
     this.db
       .prepare("UPDATE expenses SET voided_at = ?, void_reason = ? WHERE id = ?")
-      .run(new Date().toISOString(), reason.trim(), id);
+      .run(this.clock().toISOString(), reason.trim(), id);
     return this.mustGet(id);
   }
 

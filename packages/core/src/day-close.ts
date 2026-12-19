@@ -71,7 +71,7 @@ export class DayCloseService {
   private readonly shifts: ShiftService;
   private readonly finance: FinanceService;
 
-  constructor(private readonly db: Db) {
+  constructor(private readonly db: Db, private readonly clock: () => Date = () => new Date()) {
     this.shifts = new ShiftService(db);
     this.finance = new FinanceService(db);
   }
@@ -192,7 +192,7 @@ export class DayCloseService {
       date,
       from,
       to,
-      generatedAt: new Date().toISOString(),
+      generatedAt: this.clock().toISOString(),
       salesCount: totals.n,
       grossSalesMinor: totals.sub,
       discountsMinor: totals.disc,

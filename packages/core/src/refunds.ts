@@ -240,7 +240,7 @@ export class RefundService {
       }
 
       if (pointsBack > 0) {
-        postLedger(this.db, { customerId: sale.customerId!, account: "points", delta: -pointsBack, reason: "adjust", saleId: sale.id, userId: ctx.userId, note: `Refund on ${sale.receiptNo}` });
+        postLedger(this.db, { customerId: sale.customerId!, account: "points", delta: -pointsBack, reason: "adjust", saleId: sale.id, userId: ctx.userId, note: `Refund on ${sale.receiptNo}` }, this.clock);
       }
 
       // Cash leaves the open drawer as a movement anyone can see on the shift. It can never leave an empty drawer.

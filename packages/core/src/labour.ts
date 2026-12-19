@@ -240,7 +240,7 @@ const toAttendance = (r: AttRow): AttendanceRecord => ({
 
 /** Staff, their hours, advances and payroll. */
 export class LabourService {
-  constructor(private readonly db: Db) {}
+  constructor(private readonly db: Db, private readonly clock: () => Date = () => new Date()) {}
 
   // ---- Employees ---------------------------------------------------------
 
@@ -270,7 +270,7 @@ export class LabourService {
         t.payRateMinor,
         t.overtimeAfterMinutes,
         t.overtimeMultiplierBp,
-        new Date().toISOString(),
+        this.clock().toISOString(),
       );
     return this.mustEmployee(id);
   }
@@ -325,7 +325,7 @@ export class LabourService {
 
   // ---- Attendance --------------------------------------------------------
 
-  clockIn(employeeId: string, at: string = new Date().toISOString()): AttendanceRecord {
+  clockIn(employeeId: string, at: string = this.clock().toISOString()): AttendanceRecord {
     const e = this.mustEmployee(employeeId);
     if (!e.active) throw new Error(`${e.name} is not active`);
     this.assertInstant(at);
@@ -338,7 +338,7 @@ export class LabourService {
     return this.mustAttendance(id);
   }
 
-  clockOut(employeeId: string, at: string = new Date().toISOString()): AttendanceRecord {
+  clockOut(employeeId: string, at: string = this.clock().toISOString()): AttendanceRecord {
     const e = this.mustEmployee(employeeId);
     this.assertInstant(at);
     const open = this.db
@@ -406,7 +406,7 @@ export class LabourService {
 
   // ---- Advances ----------------------------------------------------------
 
-  giveAdvance(employeeId: string, amountMinor: number, givenOn: string = localDate(), note?: string): void {
+  giveAdvance(employeeId: string, amountMinor: number, givenOn: string = localDate(this.clock()), note?: string): void {
     this.mustEmployee(employeeId);
     if (!Number.isInteger(amountMinor) || amountMinor <= 0) throw new Error("Amount must be a positive whole amount");
     assertDate("Date", givenOn);
@@ -414,7 +414,7 @@ export class LabourService {
       .prepare(
         "INSERT INTO advances (id, employee_id, amount_minor, given_on, note, created_at) VALUES (?, ?, ?, ?, ?, ?)",
       )
-      .run(randomUUID(), employeeId, amountMinor, givenOn, note?.trim() || null, new Date().toISOString());
+      .run(randomUUID(), employeeId, amountMinor, givenOn, note?.trim() || null, this.clock().toISOString());
   }
 
   outstandingAdvance(employeeId: string): number {
@@ -477,7 +477,7 @@ export class LabourService {
     this.db.transaction(() => {
       this.db
         .prepare("INSERT INTO payroll_runs (id, period_start, period_end, user_id, created_at) VALUES (?, ?, ?, ?, ?)")
-        .run(runId, start, end, input.userId ?? null, new Date().toISOString());
+        .run(runId, start, end, input.userId ?? null, this.clock().toISOString());
 
       for (const line of preview) {
         const a = adj.get(line.employeeId);
@@ -525,7 +525,7 @@ export class LabourService {
     if (p.paidAt) throw new Error("This payslip has already been paid");
     this.db
       .prepare("UPDATE payslips SET paid_minor = net_minor, paid_at = ?, method = ? WHERE id = ?")
-      .run(new Date().toISOString(), method, payslipId);
+      .run(this.clock().toISOString(), method, payslipId);
     return this.mustPayslip(payslipId);
   }
 

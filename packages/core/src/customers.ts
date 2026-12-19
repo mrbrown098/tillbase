@@ -133,16 +133,16 @@ interface NewEntry {
 }
 
 /** Add one row to the ledger. The only way a balance changes. Callers run it inside their own transaction. */
-export function postLedger(db: Db, e: NewEntry): void {
+export function postLedger(db: Db, e: NewEntry, clock: () => Date = () => new Date()): void {
   if (!Number.isInteger(e.delta) || e.delta === 0) throw new Error("A ledger entry must be a whole number that is not zero");
   db.prepare(
     `INSERT INTO customer_ledger (id, customer_id, account, delta, reason, sale_id, user_id, note, created_at, method)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(randomUUID(), e.customerId, e.account, e.delta, e.reason, e.saleId ?? null, e.userId ?? null, e.note ?? null, new Date().toISOString(), e.method ?? null);
+  ).run(randomUUID(), e.customerId, e.account, e.delta, e.reason, e.saleId ?? null, e.userId ?? null, e.note ?? null, clock().toISOString(), e.method ?? null);
 }
 
 /** Undo what a sale did to its customer: every ledger row of the sale gets an equal and opposite row. */
-export function reverseSaleLedger(db: Db, saleId: string, userId?: string | null): void {
+export function reverseSaleLedger(db: Db, saleId: string, userId?: string | null, clock: () => Date = () => new Date()): void {
   const rows = db
     .prepare(
       `SELECT customer_id AS customerId, account, delta, reason FROM customer_ledger
@@ -158,7 +158,7 @@ export function reverseSaleLedger(db: Db, saleId: string, userId?: string | null
       saleId,
       userId,
       note: "Sale voided",
-    });
+    }, clock);
   }
 }
 
@@ -244,7 +244,7 @@ export interface Debtor {
 }
 
 export class CustomerService {
-  constructor(private readonly db: Db) {}
+  constructor(private readonly db: Db, private readonly clock: () => Date = () => new Date()) {}
 
   create(input: CustomerInput): Customer {
     const name = input.name?.trim();
@@ -254,7 +254,7 @@ export class CustomerService {
     const id = randomUUID();
     this.db
       .prepare("INSERT INTO customers (id, name, phone, address, notes, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(id, name, phone, clean(input.address), clean(input.notes), new Date().toISOString());
+      .run(id, name, phone, clean(input.address), clean(input.notes), this.clock().toISOString());
     return this.mustGet(id);
   }
 
@@ -390,7 +390,7 @@ export class CustomerService {
     if (!Number.isInteger(delta) || delta === 0) throw new Error("Enter a whole number of points, other than 0");
     if (!note?.trim()) throw new Error("Please give a reason for the change");
     if (c.points + delta < 0) throw new Error(`${c.name} only has ${c.points} point${c.points === 1 ? "" : "s"}`);
-    postLedger(this.db, { customerId: id, account: "points", delta, reason: "adjust", userId, note: note.trim() });
+    postLedger(this.db, { customerId: id, account: "points", delta, reason: "adjust", userId, note: note.trim() }, this.clock);
     return this.mustGet(id);
   }
 
@@ -398,7 +398,7 @@ export class CustomerService {
   topUp(id: string, amountMinor: number, note?: string | null, userId?: string | null): Customer {
     this.mustGet(id);
     if (!Number.isInteger(amountMinor) || amountMinor <= 0) throw new Error("Top-up must be an amount above 0");
-    postLedger(this.db, { customerId: id, account: "wallet", delta: amountMinor, reason: "topup", userId, note: clean(note) });
+    postLedger(this.db, { customerId: id, account: "wallet", delta: amountMinor, reason: "topup", userId, note: clean(note) }, this.clock);
     return this.mustGet(id);
   }
 
@@ -408,7 +408,7 @@ export class CustomerService {
     if (!Number.isInteger(deltaMinor) || deltaMinor === 0) throw new Error("Enter an amount, other than 0");
     if (!note?.trim()) throw new Error("Please give a reason for the change");
     if (c.walletMinor + deltaMinor < 0) throw new Error("The wallet does not have that much in it");
-    postLedger(this.db, { customerId: id, account: "wallet", delta: deltaMinor, reason: "adjust", userId, note: note.trim() });
+    postLedger(this.db, { customerId: id, account: "wallet", delta: deltaMinor, reason: "adjust", userId, note: note.trim() }, this.clock);
     return this.mustGet(id);
   }
 
@@ -436,7 +436,7 @@ export class CustomerService {
     if (amountMinor > c.owedMinor) {
       throw new Error(`${c.name} owes ${plainAmount(c.owedMinor)}, so ${plainAmount(amountMinor)} is too much. For extra money, top up their wallet instead.`);
     }
-    postLedger(this.db, { customerId: id, account: "credit", delta: -amountMinor, reason: "repayment", method, note: clean(note), userId });
+    postLedger(this.db, { customerId: id, account: "credit", delta: -amountMinor, reason: "repayment", method, note: clean(note), userId }, this.clock);
     return this.mustGet(id);
   }
 
@@ -448,7 +448,7 @@ export class CustomerService {
     const amount = amountMinor ?? c.owedMinor;
     if (!Number.isInteger(amount) || amount <= 0) throw new Error("The amount to write off must be above 0");
     if (amount > c.owedMinor) throw new Error(`${c.name} only owes ${plainAmount(c.owedMinor)}`);
-    postLedger(this.db, { customerId: id, account: "credit", delta: -amount, reason: "writeoff", note: note.trim(), userId });
+    postLedger(this.db, { customerId: id, account: "credit", delta: -amount, reason: "writeoff", note: note.trim(), userId }, this.clock);
     return this.mustGet(id);
   }
 
