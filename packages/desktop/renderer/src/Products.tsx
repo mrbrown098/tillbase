@@ -6,6 +6,8 @@ import { productsLabelFor } from "@tillbase/core/business";
 import { useApp } from "./context";
 import { bpToPercent, minorToInput, parseMoney, parseQty, percentToBp } from "./format";
 import { ImportExport } from "./ImportExport";
+import { CatalogImport } from "./CatalogImport";
+import { CatalogManager } from "./CatalogManager";
 import { Modal } from "./Modal";
 
 export const lossReasons = [
@@ -32,6 +34,8 @@ export function Products() {
   const [recipeFor, setRecipeFor] = useState<ProductWithStock | null>(null);
   const [addOns, setAddOns] = useState(false);
   const [csv, setCsv] = useState(false);
+  const [catalogCsv, setCatalogCsv] = useState(false);
+  const [manager, setManager] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -89,6 +93,16 @@ export function Products() {
           {kind === "product" && can("products.manage") && (
             <button className="btn" onClick={() => setCsv(true)}>
               Import / export
+            </button>
+          )}
+          {kind === "product" && can("products.manage") && (
+            <button className="btn" onClick={() => setCatalogCsv(true)}>
+              Catalogue import
+            </button>
+          )}
+          {kind === "product" && can("products.manage") && (
+            <button className="btn" onClick={() => setManager(true)}>
+              Groups and sizes
             </button>
           )}
           <button className="btn btn-primary" onClick={() => setEditing("new")}>
@@ -168,6 +182,8 @@ export function Products() {
         </p>
       )}
       {addOns && <AddOns onClose={() => setAddOns(false)} />}
+      {manager && <CatalogManager onClose={() => setManager(false)} onChanged={() => void load()} />}
+      {catalogCsv && <CatalogImport onClose={() => setCatalogCsv(false)} onChanged={() => void load()} />}
       {csv && <ImportExport onClose={() => setCsv(false)} onChanged={() => void load()} />}
       {recipeFor && (
         <RecipeEditor

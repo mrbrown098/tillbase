@@ -1346,6 +1346,36 @@ tr.inactive td {
   .onb-head h1 { font-size: 1.2rem; }
 }
 
+/* ---- Catalogue import: last import + undo ---- */
+.csv-last { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px 14px; margin-top: 14px; }
+.csv-last h3 { margin: 0 0 6px; font-size: 1rem; }
+.csv-confirm { border-left: 3px solid var(--warn); padding-left: 12px; margin-top: 8px; }
+.csv-stats:has(.stat:nth-child(8)) { display: grid; grid-template-columns: repeat(4, 1fr); }
+@media (max-width: 600px) { .csv-stats:has(.stat:nth-child(8)) { grid-template-columns: repeat(2, 1fr); } }
+/* Finger-sized controls in the import window at every width (the till may be a touch screen). */
+.csv-screen .btn, .csv-screen .seg button, .csv-screen .check { min-height: 44px; }
+.csv-screen .check { display: flex; align-items: center; gap: 8px; }
+
+/* ---- Catalogue manager ---- */
+.cm-filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin: 12px 0 4px; }
+.cm-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 200px; }
+.cm-field > span { font-size: 0.85rem; color: var(--muted); }
+.cm-list { list-style: none; margin: 8px 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); }
+.cm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px; border-top: 1px solid var(--line); }
+.cm-row:first-child { border-top: 0; }
+.cm-archived .cm-main strong { text-decoration: line-through; color: var(--muted); }
+.cm-main { display: flex; flex-direction: column; flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.cm-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.cm-add, .cm-draft, .cm-rename { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin: 12px 0; }
+.cm-rename { flex: 1 1 100%; margin: 0; }
+.cm-section { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 16px; display: flex; flex-direction: column; gap: 10px; }
+.cm-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.cm-head h3 { margin: 0; overflow-wrap: anywhere; }
+.cm .btn, .cm .seg button, .cm .check { min-height: 44px; }
+.cm .check { display: flex; align-items: center; gap: 8px; }
+.cm .input { min-height: 44px; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.cm-note { flex: 1 1 100%; margin: 0; }
 /* ---- Refund screen ---- */
 .rf-lines { list-style: none; margin: 8px 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); }
 .rf-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 8px; border-top: 1px solid var(--line); }
