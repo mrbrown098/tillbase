@@ -37,6 +37,13 @@ const same = (a: string, b: string): boolean => {
 };
 const DUMMY_SALT = "0".repeat(32);
 
+/** The lock-out key the server gives a client that came through the owner's tunnel (see `viaTunnel` in electron/owner-view-server.ts). */
+const TUNNEL_KEY_PREFIX = "tunnel:";
+const isTunnelKey = (key: string): boolean => key.startsWith(TUNNEL_KEY_PREFIX);
+/** How long a tunnel phone that signed in properly stays exempt from the tunnel's shared limit, and how many such phones are remembered. */
+const KNOWN_PHONE_MS = 7 * 24 * 3_600_000;
+const MAX_KNOWN_PHONES = 200;
+
 /** Counts failures in a window and locks for a while once there are too many. */
 class FailureLimiter {
   private readonly m = new Map<string, { fails: number; since: number; lockedUntil: number }>();
@@ -247,6 +254,10 @@ export class OwnerViewGateway {
   private readonly sessions = new Map<string, { deviceId: string; deviceName: string; expiresAt: number; lastSeen: number }>();
   private readonly perClient: FailureLimiter;
   private readonly overall: FailureLimiter;
+  /** The shared limit for traffic that came through the tunnel (keys that start with "tunnel:"). Kept apart so strangers on the internet cannot pause phones on the shop's WiFi. */
+  private readonly tunnelOverall: FailureLimiter;
+  /** Tunnel phones (by their lock-out key) that paired or signed in properly lately. Memory only: it starts empty when the app starts. */
+  private readonly knownTunnelPhones = new Map<string, number>();
   private readonly lastDeniedNote = new Map<string, number>();
 
   constructor(private readonly db: Db, private readonly now: () => number = Date.now) {
@@ -254,6 +265,7 @@ export class OwnerViewGateway {
     this.audit = new AuditService(db, () => new Date(now()));
     this.perClient = new FailureLimiter(now, 5, 15 * 60_000, 15 * 60_000);
     this.overall = new FailureLimiter(now, 30, 15 * 60_000, 5 * 60_000);
+    this.tunnelOverall = new FailureLimiter(now, 30, 15 * 60_000, 5 * 60_000);
   }
 
   /** How many phones are signed in right now. */
@@ -281,12 +293,28 @@ export class OwnerViewGateway {
   }
 
   private limited(key: string): OwnerViewResult | null {
-    const w = Math.max(this.perClient.wait(key), this.overall.wait("all"));
+    // Shop-WiFi and tunnel traffic have a shared limit each, so trouble on one never pauses the other. A phone that signed in properly
+    // through the tunnel lately is not held back by the tunnel's shared limit (its own limit above still applies), so someone guessing
+    // from elsewhere cannot stop the owner's phone from signing in again; only a brand-new phone has to wait.
+    const shared = isTunnelKey(key) ? (this.isKnownTunnelPhone(key) ? 0 : this.tunnelOverall.wait("all")) : this.overall.wait("all");
+    const w = Math.max(this.perClient.wait(key), shared);
     return w > 0 ? { ok: false, code: "RATE_LIMITED", message: `Too many tries. Wait ${w} seconds`, retryAfterSec: w } : null;
+  }
+  private isKnownTunnelPhone(key: string): boolean {
+    const at = this.knownTunnelPhones.get(key);
+    return at !== undefined && this.now() - at < KNOWN_PHONE_MS;
+  }
+  /** A pairing or sign-in with a real code or token worked from this client. */
+  private succeeded(key: string): void {
+    this.perClient.ok(key);
+    if (!isTunnelKey(key)) return;
+    this.knownTunnelPhones.delete(key); // re-add at the end so the oldest is the first to go
+    this.knownTunnelPhones.set(key, this.now());
+    if (this.knownTunnelPhones.size > MAX_KNOWN_PHONES) this.knownTunnelPhones.delete(this.knownTunnelPhones.keys().next().value as string);
   }
   private failed(key: string, action: string, why: string): void {
     this.perClient.fail(key);
-    this.overall.fail("all");
+    (isTunnelKey(key) ? this.tunnelOverall : this.overall).fail("all");
     // One audit line a minute per client, so someone guessing cannot fill the log.
     const t = this.now();
     if (t - (this.lastDeniedNote.get(key) ?? 0) >= DENIED_AUDIT_EVERY_MS) {
@@ -301,7 +329,7 @@ export class OwnerViewGateway {
     if (lim) return lim;
     const r = this.svc.pair(String(req.code ?? ""), String(req.deviceName ?? "Phone"));
     if (!r) { this.failed(key, "pair", "wrong, used or expired code"); return bad("PAIRING_INVALID", "That code did not work. Make a new one in the app"); }
-    this.perClient.ok(key);
+    this.succeeded(key);
     this.audit.record({ action: "ownerview.pair", entity: "owner_view", entityId: r.deviceId, summary: `Phone paired: ${String(req.deviceName ?? "Phone").slice(0, 60)}`, userId: r.createdBy, userName: this.svc.creatorName(r.createdBy) });
     return { ok: true, data: { deviceToken: r.deviceToken } };
   }
@@ -311,7 +339,7 @@ export class OwnerViewGateway {
     if (lim) return lim;
     const d = this.svc.checkDevice(String(req.deviceToken ?? ""));
     if (!d) { this.failed(key, "signIn", "unknown or removed phone"); return bad("UNAUTHORIZED", "This phone is not paired"); }
-    this.perClient.ok(key);
+    this.succeeded(key);
     if (this.sessions.size >= MAX_SESSIONS) this.sweep(true);
     const token = `tbos.${randomBytes(32).toString("base64url")}`;
     const expiresAt = this.now() + this.svc.tunnel().sessionHours * 3_600_000;
