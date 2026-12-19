@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta name="color-scheme" content="light dark">
+  <title>Shop today</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header class="bar">
+    <h1>Shop today</h1>
+  </header>
+  <main id="main">
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+
+    <section id="pairing" aria-labelledby="pair-h" hidden>
+      <h2 id="pair-h">Connect this phone</h2>
+      <p>On the shop computer open Tillbase, go to Settings, Phone view, and choose "Make a code". Type the code here. It works for 5 minutes.</p>
+      <form id="pair-form" novalidate>
+        <label for="code">Code</label>
+        <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="123-456-789" maxlength="11" required>
+        <label for="name">Name of this phone</label>
+        <input id="name" name="name" value="My phone" maxlength="40" autocomplete="off">
+        <label for="currency">Currency label (optional)</label>
+        <input id="currency" name="currency" placeholder="Rs" maxlength="6" autocomplete="off">
+        <button class="primary" type="submit">Connect</button>
+      </form>
+    </section>
+
+    <section id="views" hidden>
+      <div class="tabs" role="tablist" aria-label="What to show">
+        <button role="tab" id="tab-today" aria-controls="panel" aria-selected="true" data-view="today" type="button">Today</button>
+        <button role="tab" id="tab-close" aria-controls="panel" aria-selected="false" data-view="close" type="button">Day close</button>
+        <button role="tab" id="tab-top" aria-controls="panel" aria-selected="false" data-view="top" type="button">Top items</button>
+        <button role="tab" id="tab-low" aria-controls="panel" aria-selected="false" data-view="low" type="button">Low stock</button>
+      </div>
+
+      <div id="day-nav" class="daynav" hidden>
+        <button id="prev" type="button" aria-label="Previous day">‹</button>
+        <strong id="day-text" aria-live="polite"></strong>
+        <button id="next" type="button" aria-label="Next day">›</button>
+      </div>
+
+      <div id="panel" role="tabpanel" tabindex="-1" aria-live="polite"></div>
+
+      <div class="foot">
+        <button id="refresh" class="primary" type="button">Refresh</button>
+        <span id="updated" class="muted"></span>
+      </div>
+      <p class="foot"><button id="out" class="quiet" type="button" hidden>Disconnect this phone</button></p>
+    </section>
+  </main>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
