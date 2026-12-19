@@ -88,7 +88,8 @@ export interface OwnerViewTunnel { host: string | null; sessionHours: number; id
 export function normalizeTunnelHost(input: string): string {
   let h = String(input ?? "").trim().toLowerCase();
   if (/^http:\/\//.test(h)) throw new Error("Use the https address of the tunnel, not http");
-  h = h.replace(/^https:\/\//, "").replace(/\/+$/, "");
+  h = h.replace(/^https:\/\//, "");
+  while (h.endsWith("/")) h = h.slice(0, -1); // not a regular expression: a long run of slashes cannot make it slow
   if (!/^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(h)) throw new Error("Type only the tunnel's host name, for example shop.example.com");
   return h;
 }
