@@ -107,7 +107,7 @@ void app.whenReady().then(() => {
   const ownerViewSettings = new OwnerViewService(db);
   const ownerViewServer = new OwnerViewServer({
     gateway: createOwnerViewGateway(db),
-    config: () => ({ enabled: ownerViewSettings.isEnabled(), ...ownerViewSettings.network() }),
+    config: () => ({ enabled: ownerViewSettings.isEnabled(), tunnelHost: ownerViewSettings.tunnel().host, ...ownerViewSettings.network() }),
     // The portal's built folder: next to the app when installed, in the repository when developing, or where TILLBASE_PORTAL_DIR says.
     portalDir: () => process.env.TILLBASE_PORTAL_DIR || (app.isPackaged ? join(process.resourcesPath, "portal") : join(__dirname, "..", "..", "portal", "dist")),
     log: (line) => console.log(line),

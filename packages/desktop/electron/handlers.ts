@@ -540,6 +540,18 @@ export function createHandlers(
       await hooks.ownerViewChanged?.();
       return ownerViewStatus();
     },
+    async setOwnerViewTunnel(host, sessionHours, idleMinutes) {
+      const user = authorize("settings.manage");
+      db.transaction(() => {
+        const before = ownerView.tunnel();
+        const after = ownerView.setTunnel({ host, sessionHours, idleMinutes });
+        if (before.host !== after.host || before.sessionHours !== after.sessionHours || before.idleMinutes !== after.idleMinutes) {
+          note(user, { action: "ownerview.tunnel", entity: "owner_view", summary: `Phone view from outside the shop: ${after.host ? `tunnel ${after.host}` : "off"}, signed in for ${after.sessionHours} h, ${after.idleMinutes ? `signed out after ${after.idleMinutes} min unused` : "no idle limit"}`, detail: { before, after } });
+        }
+      })();
+      await hooks.ownerViewChanged?.();
+      return ownerViewStatus();
+    },
     async createOwnerPairing() {
       const user = authorize("settings.manage");
       return db.transaction(() => {

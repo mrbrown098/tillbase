@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, normalize, resolve, sep } from "node:path";
@@ -13,12 +14,16 @@ import { fallbackPage } from "./owner-view-page.js";
  *  - GET / and its files: the portal's built folder if there is one, otherwise a small built-in page.
  *  - No CORS headers are ever sent, a request with a foreign Origin is refused, and every response carries
  *    security headers. Rate limits and lock-outs are the gateway's (per client address).
+ *  - Tunnel mode (off unless the owner types the tunnel's host name): the tunnel program runs on this computer and connects from 127.0.0.1,
+ *    so only then, and only from 127.0.0.1, are X-Forwarded-For / -Proto / -Host believed. The phone's real address (the last X-Forwarded-For
+ *    entry, which the tunnel itself adds) is the lock-out key, so each phone has its own; the public host must be the owner's tunnel host,
+ *    the request must have come in over https, and a browser Origin must be that same host. With tunnel mode off no such header is ever read.
  *  - Plain HTTP: on the shop's WiFi the traffic is not encrypted. Nothing leaves this computer unless the owner sets up a tunnel.
  */
 export interface OwnerViewServerOptions {
   gateway: OwnerViewGateway;
   /** Current switches, read each time `sync` runs. */
-  config: () => { enabled: boolean } & OwnerViewNetwork;
+  config: () => { enabled: boolean; tunnelHost?: string | null } & OwnerViewNetwork;
   /** Folder with the portal's built files (index.html and assets). Missing or empty: the built-in page is served. */
   portalDir?: string | (() => string | undefined);
   log?: (line: string) => void;
@@ -120,11 +125,16 @@ export class OwnerViewServer {
   private onRequest(req: IncomingMessage, res: ServerResponse): void {
     try {
       // No CORS: a page on another site must not be able to talk to this server through the owner's browser.
+      const via = this.viaTunnel(req);
+      if (via === "wrong-host") return this.json(res, 421, { ok: false, code: "BAD_REQUEST", message: "Not allowed" });
       const origin = req.headers.origin;
-      if (origin !== undefined && !sameOrigin(origin, req.headers.host)) return this.json(res, 403, { ok: false, code: "BAD_REQUEST", message: "Not allowed" });
+      if (via) {
+        if (via.proto !== "https") return this.json(res, 403, { ok: false, code: "BAD_REQUEST", message: "Use the https address" });
+        if (origin !== undefined && !originIs(origin, via.host)) return this.json(res, 403, { ok: false, code: "BAD_REQUEST", message: "Not allowed" });
+      } else if (origin !== undefined && !sameOrigin(origin, req.headers.host)) return this.json(res, 403, { ok: false, code: "BAD_REQUEST", message: "Not allowed" });
       if (req.method === "OPTIONS") return this.json(res, 405, { ok: false, code: "BAD_REQUEST", message: "Not allowed" }, { Allow: "GET, HEAD, POST" });
       const url = new URL(req.url ?? "/", "http://local");
-      if (url.pathname.startsWith("/api/")) return this.api(req, res, url.pathname);
+      if (url.pathname.startsWith("/api/")) return this.api(req, res, url.pathname, via ? via.client : undefined);
       if (req.method !== "GET" && req.method !== "HEAD") return this.json(res, 405, { ok: false, code: "BAD_REQUEST", message: "Not allowed" }, { Allow: "GET, HEAD, POST" });
       return this.file(req, res, url.pathname);
     } catch {
@@ -132,13 +142,29 @@ export class OwnerViewServer {
     }
   }
 
-  private api(req: IncomingMessage, res: ServerResponse, path: string): void {
+  /**
+   * Tunnel mode only. null: this is not a request through the tunnel (mode off, or it came from somewhere other than this computer), so no
+   * forwarded header is read. "wrong-host": it came through the tunnel but for a name that is not the owner's. Otherwise the facts the
+   * proxy reported: the public host, the scheme, and the phone's own address as the lock-out key.
+   */
+  private viaTunnel(req: IncomingMessage): { host: string; proto: string; client: string } | "wrong-host" | null {
+    const tunnel = this.opts.config().tunnelHost;
+    if (!tunnel || !isLoopback(req.socket.remoteAddress)) return null;
+    const xff = first(req.headers["x-forwarded-for"], true);
+    if (!xff) return null; // a proxy always says who is asking; without it this is someone on this computer talking directly
+    const host = (first(req.headers["x-forwarded-host"]) ?? req.headers.host ?? "").toLowerCase();
+    if (host !== tunnel) return "wrong-host";
+    const proto = (first(req.headers["x-forwarded-proto"]) ?? "").toLowerCase();
+    return { host, proto, client: `tunnel:${phoneKey(xff)}` };
+  }
+
+  private api(req: IncomingMessage, res: ServerResponse, path: string, clientKey?: string): void {
     const m = /^\/api\/owner\/([A-Za-z]+)$/.exec(path);
     if (!m || !OPS.has(m[1]!)) return this.json(res, 404, { ok: false, code: "BAD_REQUEST", message: "Unknown request" });
     if (req.method !== "POST") return this.json(res, 405, { ok: false, code: "BAD_REQUEST", message: "Use POST" }, { Allow: "POST" });
     if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) return this.json(res, 415, { ok: false, code: "BAD_REQUEST", message: "Send JSON" });
     const op = m[1]!;
-    const key = req.socket.remoteAddress ?? "unknown";
+    const key = clientKey ?? req.socket.remoteAddress ?? "unknown";
     const chunks: Buffer[] = [];
     let size = 0;
     let dead = false;
@@ -198,4 +224,32 @@ export class OwnerViewServer {
 
 function sameOrigin(origin: string, host: string | undefined): boolean {
   try { return host !== undefined && new URL(origin).host === host; } catch { return false; }
+}
+
+const isLoopback = (a: string | undefined): boolean => a === "127.0.0.1" || a === "::1" || a === "::ffff:127.0.0.1";
+
+/** The first (or, for X-Forwarded-For, the last: the one the tunnel itself wrote) comma-separated value of a header. */
+function first(v: string | string[] | undefined, last = false): string | undefined {
+  const parts = (Array.isArray(v) ? v.join(",") : v ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  return parts.length ? parts[last ? parts.length - 1 : 0] : undefined;
+}
+
+/**
+ * One key per phone: its address. A phone on IPv6 may change the end of its address all the time, so the key is the /64 the carrier gave
+ * it. Anything that is not an address gets one shared key (so junk cannot make endless keys).
+ */
+function phoneKey(addr: string): string {
+  const a = addr.replace(/^::ffff:/i, "");
+  const kind = isIP(a);
+  if (kind === 4) return a;
+  if (kind !== 6) return "unknown";
+  const [head = "", tail = ""] = a.toLowerCase().split("::");
+  const h = head ? head.split(":") : [];
+  const t = tail ? tail.split(":") : [];
+  const groups = a.includes("::") ? [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t] : h;
+  return groups.slice(0, 4).map((g) => g.padStart(4, "0")).join(":") + "::/64";
+}
+
+function originIs(origin: string, host: string): boolean {
+  try { const u = new URL(origin); return u.protocol === "https:" && u.host === host; } catch { return false; }
 }
