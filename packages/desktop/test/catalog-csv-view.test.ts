@@ -4,7 +4,7 @@ import type { CatalogCsvResult } from "../shared/api";
 
 const base: CatalogCsvResult = {
   dryRun: true, rowsTotal: 0, itemsCreated: 0, itemsUpdated: 0, variantsCreated: 0, variantsUpdated: 0,
-  categoriesCreated: 0, unchanged: 0, skipped: 0, failed: 0, rows: [], issues: [], nothingWritten: true, batchId: null,
+  categoriesCreated: 0, stockChanged: 0, unchanged: 0, skipped: 0, failed: 0, rows: [], issues: [], nothingWritten: true, batchId: null,
 };
 
 describe("catalogue import view", () => {
