@@ -112,7 +112,11 @@ function cumulativeQty(whole: number, qty: number, itemQty: number): number {
 }
 
 export class RefundService {
-  constructor(private readonly db: Db) {}
+  constructor(
+    private readonly db: Db,
+    /** Where timestamps come from. The app passes its own clock; tests can freeze it. */
+    private readonly clock: () => Date = () => new Date(),
+  ) {}
 
   /**
    * Hand part of a sale back. In one transaction: check what is left on each line, record the refund (it
@@ -154,7 +158,7 @@ export class RefundService {
       const blocked = this.blockedReason(sale.id, sale.status, sale.onAccount, sale.redeemed);
       if (blocked) throw new Error(blocked);
 
-      const now = new Date().toISOString();
+      const now = this.clock().toISOString();
       const refundId = randomUUID();
       const getItem = this.db.prepare("SELECT id, sale_id, product_id, name, qty, total_minor, tax_minor, cogs_minor FROM sale_items WHERE id = ?");
       const refundedBefore = this.db.prepare("SELECT COALESCE(SUM(qty), 0) AS q FROM refund_items WHERE sale_item_id = ?");
@@ -242,7 +246,7 @@ export class RefundService {
       // Cash leaves the open drawer as a movement anyone can see on the shift. It can never leave an empty drawer.
       if (input.method === "cash") {
         try {
-          new ShiftService(this.db).addCashMovement(ctx.shiftId, ctx.userId, -amount, `Refund on ${sale.receiptNo}: ${reason}`, { type: "refund", id: refundId });
+          new ShiftService(this.db, this.clock).addCashMovement(ctx.shiftId, ctx.userId, -amount, `Refund on ${sale.receiptNo}: ${reason}`, { type: "refund", id: refundId });
         } catch (e) {
           if (/not that much cash/.test((e as Error).message)) {
             throw new Error(`There is not enough cash in the drawer to hand back ${plainAmount(amount)}. Refund by card or bank transfer, or put cash in the drawer first`);

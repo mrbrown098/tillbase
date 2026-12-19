@@ -3,6 +3,7 @@ import type { BusinessProfile, Permission, ShopSettings } from "@tillbase/core";
 import { formatMoney } from "@tillbase/core/money";
 import type { SessionInfo } from "../../shared/api";
 import { api } from "./api";
+import { setBusinessCalendar } from "./shop-clock";
 
 interface Toast {
   id: number;
@@ -47,7 +48,12 @@ export function useApp(): AppContextValue {
 export function AppProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<ShopSettings>(defaults);
   const [session, setSession] = useState<SessionInfo>(signedOut);
-  const [profile, setProfile] = useState<BusinessProfile | null>(null);
+  const [profile, setProfileState] = useState<BusinessProfile | null>(null);
+  // The shop's calendar is set in the same step as the profile, so no screen ever reads a day before it is known.
+  const setProfile = useCallback((p: BusinessProfile | null) => {
+    setBusinessCalendar(p ? { timeZone: p.timezone, cutoffHour: p.dayCutoffHour } : {});
+    setProfileState(p);
+  }, []);
   const [ready, setReady] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
 

@@ -4,6 +4,8 @@ import { api } from "./api";
 import { useApp } from "./context";
 import { formatDateTime, todayRange } from "./format";
 import { Modal, ReceiptView, PrintArea } from "./Modal";
+import { RefundForm } from "./RefundForm";
+import { RecentRefunds } from "./RecentRefunds";
 
 export function Sales() {
   const { money, toast, can } = useApp();
@@ -11,6 +13,8 @@ export function Sales() {
   const [sales, setSales] = useState<Sale[]>([]);
   const [viewing, setViewing] = useState<{ sale: Sale; text: string } | null>(null);
   const [voiding, setVoiding] = useState<Sale | null>(null);
+  const [refunding, setRefunding] = useState<Sale | null>(null);
+  const [refundTick, setRefundTick] = useState(0);
 
   const load = useCallback(async () => {
     try {
@@ -98,6 +102,11 @@ export function Sales() {
                 <button className="btn" onClick={() => void open(s)}>
                   Receipt
                 </button>
+                {s.status === "completed" && can("refund") && (
+                  <button className="btn" onClick={() => setRefunding(s)}>
+                    Refund<span className="sr-only"> {s.receiptNo}</span>
+                  </button>
+                )}
                 {s.status === "completed" && can("void") && (
                   <button className="btn" onClick={() => setVoiding(s)}>
                     Void
@@ -109,6 +118,19 @@ export function Sales() {
         </tbody>
       </table>
       {sales.length === 0 && <p className="empty">No sales yet.</p>}
+
+      {can("refund") && <RecentRefunds refresh={refundTick} />}
+
+      {refunding && (
+        <RefundForm
+          sale={refunding}
+          onClose={() => setRefunding(null)}
+          onDone={() => {
+            setRefundTick((n) => n + 1);
+            void load();
+          }}
+        />
+      )}
 
       {viewing && (
         <Modal title={`Receipt · ${viewing.sale.receiptNo}`} onClose={() => setViewing(null)}>

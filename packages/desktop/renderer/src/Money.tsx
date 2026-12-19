@@ -5,7 +5,7 @@ import { presetRange, type RangePreset } from "@tillbase/core/report-range";
 import type { ReportRequest } from "../../shared/api";
 import { api } from "./api";
 import { useApp } from "./context";
-import { formatDateTime, isoDay } from "./format";
+import { formatDateTime, isoDay, shortDayLabel } from "./format";
 import { Modal } from "./Modal";
 import "./reports.css";
 
@@ -41,7 +41,7 @@ function Chart({ svg, caption }: { svg: string; caption?: string }) {
   );
 }
 
-const shortDay = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+const shortDay = (d: string) => shortDayLabel(d);
 
 export function Money() {
   const { money, toast, settings } = useApp();

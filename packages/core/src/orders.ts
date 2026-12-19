@@ -253,7 +253,7 @@ export class OrderService {
           type === "dine_in" ? table : null,
           clean(input.customerName) ?? cust?.name ?? null, clean(input.customerPhone) ?? cust?.phone ?? null,
           type === "delivery" ? clean(input.deliveryAddress) ?? cust?.address ?? null : null,
-          clean(input.note), input.userId ?? null, new Date().toISOString(), fee, cust?.id ?? null,
+          clean(input.note), input.userId ?? null, this.clock().toISOString(), fee, cust?.id ?? null,
         );
     })();
     return this.mustGet(id);
@@ -339,7 +339,7 @@ export class OrderService {
     }
     this.db
       .prepare("INSERT INTO order_items (id, order_id, product_id, qty, note, modifiers, variant_id, variant_name, options_json, pricing_json, components_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(randomUUID(), orderId, input.productId, input.qty, clean(input.note), JSON.stringify(snaps), variant?.id ?? null, variant?.name ?? null, JSON.stringify(chosen), JSON.stringify({ unitPriceMinor: q.unitPriceMinor, quotedAt: new Date().toISOString() }), q.components.length > 0 ? JSON.stringify(q.components.map((c) => ({ slotId: c.slotId, slotName: c.slotName, choiceId: c.choiceId, name: c.name, variantName: c.variantName, qtyPerUnit: c.qtyPerUnit, upchargeMinor: c.upchargeMinor }))) : null);
+      .run(randomUUID(), orderId, input.productId, input.qty, clean(input.note), JSON.stringify(snaps), variant?.id ?? null, variant?.name ?? null, JSON.stringify(chosen), JSON.stringify({ unitPriceMinor: q.unitPriceMinor, quotedAt: this.clock().toISOString() }), q.components.length > 0 ? JSON.stringify(q.components.map((c) => ({ slotId: c.slotId, slotName: c.slotName, choiceId: c.choiceId, name: c.name, variantName: c.variantName, qtyPerUnit: c.qtyPerUnit, upchargeMinor: c.upchargeMinor }))) : null);
     return this.mustGet(orderId);
   }
 
@@ -362,7 +362,7 @@ export class OrderService {
     const o = this.mustOpen(orderId);
     const fresh = o.items.filter((i) => !i.sent);
     if (fresh.length === 0) throw new Error("Nothing new to send to the kitchen");
-    const now = new Date().toISOString();
+    const now = this.clock().toISOString();
     this.db.transaction(() => {
       const mark = this.db.prepare("UPDATE order_items SET sent_at = ? WHERE id = ?");
       for (const i of fresh) mark.run(now, i.id);
@@ -492,7 +492,7 @@ export class OrderService {
         `INSERT INTO stock_movements (id, product_id, qty_delta, reason, ref_type, ref_id, created_at, value_minor)
          VALUES (?, ?, ?, 'sale', 'sale', ?, ?, ?)`,
       );
-      const now = new Date().toISOString();
+      const now = this.clock().toISOString();
       const needs = new Map<string, number>();
       o.items.forEach((it, idx) => {
         const mods = JSON.parse(full[idx]!.modifiers) as ModSnap[];
@@ -573,7 +573,7 @@ export class OrderService {
       }
 
       const newId = randomUUID();
-      const now = new Date().toISOString();
+      const now = this.clock().toISOString();
       const date = localDate();
       const token =
         (this.db.prepare("SELECT COALESCE(MAX(token), 0) AS t FROM orders WHERE token_date = ?").get(date) as { t: number }).t + 1;
@@ -629,7 +629,7 @@ export class OrderService {
       | undefined;
     if (found) return found.id;
     const id = randomUUID();
-    const now = new Date().toISOString();
+    const now = this.clock().toISOString();
     this.db
       .prepare(
         `INSERT INTO products (id, name, price_minor, cost_minor, tax_rate_bp, track_stock, reorder_level, active,

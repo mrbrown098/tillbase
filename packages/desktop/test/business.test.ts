@@ -22,7 +22,7 @@ async function as(name: string, role: "manager" | "cashier") {
 
 beforeEach(async () => {
   db = openDatabase(":memory:");
-  api = createHandlers(db, "T1", () => 1_000_000);
+  api = createHandlers(db, "T1", Date.now);
   await api.setupOwner("Boss", "1111");
 });
 
