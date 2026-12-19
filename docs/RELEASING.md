@@ -29,6 +29,8 @@ Daily backups are kept in a `backups` folder next to the database (the newest 14
 
 There is no automatic updater: to update, install the newer version over the old one. The data is kept.
 
+**Safety copy before an update.** The first time a newer version opens the data it upgrades it, and an upgrade cannot be repeated. So at start-up, *before* the data is opened for upgrading, Tillbase makes a checked copy (`prepareForUpdate`, `packages/core/src/pre-update-backup.ts`) when the data is older than this version's, or when the version that last opened the data (noted in `last-version.json` next to the database) is not this one. It is saved in the `backups` folder as `tillbase-before-update-<old>_to_<new>-<date>-<time>.sqlite` (for data from before the note existed, `<old>` reads `dataNN`, the data's own version number), and in the second place if there is one. It shows in the Backups list and is restored with the usual Restore button. The newest three are kept; the daily clean-up never removes them. Nothing is copied on a first install or when nothing changes. If a start-up stopped before the version was noted, the copy already made is kept (it is the older, and so the better, one) and no second one is made. If the copy cannot be made (no free space, a folder that cannot be written), a message in plain words offers to close Tillbase (recommended) or to update without a copy; the data has not been changed at that point.
+
 ## Before you tag: changelog and screenshots
 
 1. Add a section for the new version at the top of [CHANGELOG.md](../CHANGELOG.md), written for shop owners, not developers. Only list what is built and tested.
