@@ -234,7 +234,7 @@ export class SaleService {
         const done = this.db.prepare("SELECT id FROM sales WHERE request_id = ?").get(requestId) as { id: string } | undefined;
         if (done) return done.id;
       }
-      const now = new Date().toISOString();
+      const now = this.clock().toISOString();
       const saleId = randomUUID();
 
       let subtotal = 0;
@@ -577,7 +577,7 @@ export class SaleService {
       const refunded = this.db.prepare("SELECT COUNT(*) AS n FROM refunds WHERE sale_id = ?").get(saleId) as { n: number };
       if (refunded.n > 0) throw new Error("Part of this sale has already been refunded, so it cannot be voided. Refund the rest instead");
 
-      const now = new Date().toISOString();
+      const now = this.clock().toISOString();
       this.db
         .prepare(
           "UPDATE sales SET status='void', void_reason=?, voided_at=? WHERE id=?",

@@ -5,7 +5,7 @@ import { api } from "./api";
 import { AdBanner } from "./AdBanner";
 import { useApp } from "./context";
 import { UpdateNotice } from "./UpdateNotice";
-import { isoDay, todayRange } from "./format";
+import { dayInWords, greetingFor, isoDay, formatClock, todayRange } from "./format";
 
 interface Props {
   go: (tab: string) => void;
@@ -47,9 +47,8 @@ export function Home({ go }: Props) {
     };
   }, [can]);
 
-  const hour = new Date().getHours();
-  const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
-  const today = new Date().toLocaleDateString(settings.locale, { weekday: "long", day: "numeric", month: "long" });
+  const greeting = greetingFor();
+  const today = dayInWords(isoDay(), settings.locale);
 
   return (
     <div className="page home">
@@ -170,7 +169,7 @@ export function Home({ go }: Props) {
                 {d.recent.map((s) => (
                   <tr key={s.id}>
                     <td className="mono">{s.receiptNo}</td>
-                    <td className="muted">{s.orderLabel ?? new Date(s.createdAt).toLocaleTimeString(settings.locale, { hour: "2-digit", minute: "2-digit" })}</td>
+                    <td className="muted">{s.orderLabel ?? formatClock(s.createdAt, settings.locale)}</td>
                     <td className="num">{s.status === "void" ? <span className="muted">void</span> : money(s.totalMinor)}</td>
                   </tr>
                 ))}

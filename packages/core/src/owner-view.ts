@@ -4,6 +4,7 @@ import { AuditService } from "./audit.js";
 import { DayCloseService, type DayCloseReport } from "./day-close.js";
 import { InventoryService, type LowStockItem } from "./inventory.js";
 import { ReportService } from "./reports.js";
+import { SettingsService } from "./settings.js";
 import { dayEndISO, dayStartISO, localDate } from "./dates.js";
 
 /**
@@ -59,7 +60,20 @@ class FailureLimiter {
 }
 
 export interface OwnerViewDevice { id: string; name: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null }
-export interface OwnerViewStatus { enabled: boolean; devices: OwnerViewDevice[] }
+/** `lan` false: only this computer can connect (127.0.0.1, e.g. for a tunnel). true: other devices on the shop's network can too (0.0.0.0). */
+export interface OwnerViewStatus {
+  enabled: boolean;
+  port: number;
+  lan: boolean;
+  devices: OwnerViewDevice[];
+  /** Whether the listener is really up. False while off, and also when it is on but could not start (see `problem`). Filled in by the app, not the database. */
+  listening?: boolean;
+  /** Why it could not start, in plain words (for example the port is already used by another program). */
+  problem?: string | null;
+  /** Addresses to type on the phone, for example `http://192.168.1.20:8787`. With the shop-network option off, only this computer's address. */
+  urls?: string[];
+}
+export interface OwnerViewNetwork { port: number; lan: boolean }
 
 /** Management side: used by the app (owner only, in the handlers) and by the gateway for the credential checks. */
 export class OwnerViewService {
@@ -74,8 +88,17 @@ export class OwnerViewService {
   setEnabled(enabled: boolean): void {
     this.db.prepare("UPDATE owner_view_config SET enabled = ?, updated_at = ? WHERE id = 1").run(enabled ? 1 : 0, new Date(this.now()).toISOString());
   }
+  network(): OwnerViewNetwork {
+    const r = this.db.prepare("SELECT port, lan FROM owner_view_config WHERE id = 1").get() as { port: number; lan: number };
+    return { port: r.port, lan: r.lan === 1 };
+  }
+  setNetwork(n: OwnerViewNetwork): OwnerViewNetwork {
+    if (!Number.isInteger(n.port) || n.port < 1024 || n.port > 65535) throw new Error("The port must be a whole number from 1024 to 65535");
+    this.db.prepare("UPDATE owner_view_config SET port = ?, lan = ?, updated_at = ? WHERE id = 1").run(n.port, n.lan === true ? 1 : 0, new Date(this.now()).toISOString());
+    return this.network();
+  }
   status(): OwnerViewStatus {
-    return { enabled: this.isEnabled(), devices: this.devices() };
+    return { enabled: this.isEnabled(), ...this.network(), devices: this.devices() };
   }
   devices(): OwnerViewDevice[] {
     return (this.db.prepare("SELECT id, name, created_at, last_used_at, revoked_at FROM owner_view_devices ORDER BY created_at DESC").all() as { id: string; name: string; created_at: string; last_used_at: string | null; revoked_at: string | null }[])
@@ -157,6 +180,8 @@ export type OwnerViewErrorCode = "DISABLED" | "BAD_REQUEST" | "RATE_LIMITED" | "
 export type OwnerViewResult<T = unknown> = { ok: true; data: T } | { ok: false; code: OwnerViewErrorCode; message: string; retryAfterSec?: number };
 
 export interface SalesTodayView {
+  /** The shop's currency code from settings (for example "USD"), so the phone can label amounts. Amounts stay in minor units. */
+  currency: string;
   date: string;
   asOf: string;
   salesCount: number;
@@ -168,6 +193,7 @@ export interface SalesTodayView {
   receivedByMethod: DayCloseReport["receivedByMethod"];
 }
 export interface DayCloseView {
+  currency: string;
   date: string;
   salesCount: number;
   billedMinor: number;
@@ -181,7 +207,7 @@ export interface DayCloseView {
   shifts: Pick<DayCloseReport["shifts"][number], "userName" | "status" | "openedAt" | "closedAt" | "openingCashMinor" | "expectedCashMinor" | "countedCashMinor" | "varianceMinor">[];
   warnings: string[];
 }
-export interface TopItemsView { date: string; items: { name: string; qty: number; totalMinor: number }[] }
+export interface TopItemsView { currency: string; date: string; items: { name: string; qty: number; totalMinor: number }[] }
 
 /** The one entry point a transport calls. Never throws: every outcome is a result. */
 export class OwnerViewGateway {
@@ -294,25 +320,27 @@ export class OwnerViewGateway {
     return { ok: true, data };
   }
 
+  private currency(): string { return new SettingsService(this.db).get().currency; }
+
   salesToday(at: Date): SalesTodayView {
     const date = localDate(at);
     const r = new DayCloseService(this.db).report(date);
     return {
-      date, asOf: at.toISOString(), salesCount: r.salesCount, billedMinor: r.billedMinor, refundCount: r.refundCount, refundedMinor: r.refundedMinor,
+      currency: this.currency(), date, asOf: at.toISOString(), salesCount: r.salesCount, billedMinor: r.billedMinor, refundCount: r.refundCount, refundedMinor: r.refundedMinor,
       voidCount: r.voidCount, netTakingsMinor: r.netTakingsMinor, receivedByMethod: r.receivedByMethod,
     };
   }
   dayClose(date: string): DayCloseView {
     const r = new DayCloseService(this.db).report(date); // validates the date; no profit asked for
     return {
-      date: r.date, salesCount: r.salesCount, billedMinor: r.billedMinor, discountsMinor: r.discountsMinor, taxMinor: r.taxMinor, refundedMinor: r.refundedMinor,
+      currency: this.currency(), date: r.date, salesCount: r.salesCount, billedMinor: r.billedMinor, discountsMinor: r.discountsMinor, taxMinor: r.taxMinor, refundedMinor: r.refundedMinor,
       voidedMinor: r.voidedMinor, netTakingsMinor: r.netTakingsMinor, receivedByMethod: r.receivedByMethod, cash: r.cash, warnings: r.warnings,
       shifts: r.shifts.map((x) => ({ userName: x.userName, status: x.status, openedAt: x.openedAt, closedAt: x.closedAt, openingCashMinor: x.openingCashMinor, expectedCashMinor: x.expectedCashMinor, countedCashMinor: x.countedCashMinor, varianceMinor: x.varianceMinor })),
     };
   }
   topItems(date: string, limit = 10): TopItemsView {
     const n = Math.min(50, Math.max(1, Math.floor(Number(limit)) || 10));
-    return { date, items: new ReportService(this.db).salesSummary(dayStartISO(date), dayEndISO(date), n).topProducts };
+    return { currency: this.currency(), date, items: new ReportService(this.db).salesSummary(dayStartISO(date), dayEndISO(date), n).topProducts };
   }
   lowStock(): { items: LowStockItem[] } {
     return { items: new InventoryService(this.db).lowStock().slice(0, 200) };

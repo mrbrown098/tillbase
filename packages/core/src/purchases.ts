@@ -57,7 +57,11 @@ interface Row {
  * weighted-average cost, so margins reflect what you actually paid.
  */
 export class PurchaseService {
-  constructor(private readonly db: Db) {}
+  constructor(
+    private readonly db: Db,
+    /** Where timestamps come from. The app passes its own clock; tests can freeze it. */
+    private readonly clock: () => Date = () => new Date(),
+  ) {}
 
   record(input: PurchaseInput): Purchase {
     if (!input.items.length) throw new Error("Add at least one item to the purchase");
@@ -66,7 +70,7 @@ export class PurchaseService {
 
     const id = randomUUID();
     this.db.transaction(() => {
-      const now = new Date().toISOString();
+      const now = this.clock().toISOString();
       let total = 0;
       for (const it of input.items) {
         if (!(it.qty > 0) || !Number.isFinite(it.qty)) throw new Error("Quantity must be greater than zero");
@@ -145,7 +149,7 @@ export class PurchaseService {
         .prepare(
           "INSERT INTO purchase_payments (id, purchase_id, amount_minor, method, created_at) VALUES (?, ?, ?, ?, ?)",
         )
-        .run(randomUUID(), purchaseId, amountMinor, method, new Date().toISOString());
+        .run(randomUUID(), purchaseId, amountMinor, method, this.clock().toISOString());
       this.db
         .prepare("UPDATE purchases SET paid_minor = paid_minor + ? WHERE id = ?")
         .run(amountMinor, purchaseId);

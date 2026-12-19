@@ -68,6 +68,7 @@ import type {
   PurchaseOrderInput,
   PurchaseOrderStatus,
   ReceiveInput,
+  VersionQty,
   SupplierStatement,
   Recipe,
   LowStockItem,
@@ -243,6 +244,7 @@ export type AuditAction =
   | "catalog.bundle"
   | "catalog.availability"
   | "ownerview.enable"
+  | "ownerview.network"
   | "ownerview.disable"
   | "ownerview.code"
   | "ownerview.revoke"
@@ -672,6 +674,8 @@ export interface TillbaseApi {
   getOwnerView(): Promise<OwnerViewStatus>;
   /** Owner only. Switch the phone view on or off (off also ends every phone's session). Audited. */
   setOwnerView(enabled: boolean): Promise<OwnerViewStatus>;
+  /** Owner only. The port the phone view listens on (1024 to 65535) and whether other devices on the shop's WiFi may connect (`lan`) or only this computer. Audited. */
+  setOwnerViewNetwork(port: number, lan: boolean): Promise<OwnerViewStatus>;
   /** Owner only. A one-time code to type on the phone, valid 5 minutes. Needs the view to be on. Audited. */
   createOwnerPairing(): Promise<{ code: string; expiresAt: string }>;
   /** Owner only. Remove a paired phone: its credential and sessions stop working at once. Audited. */
@@ -829,7 +833,12 @@ export interface TillbaseApi {
   splitOrder(orderId: string, picks: { itemId: string; qty: number }[]): Promise<{ original: Order; created: Order }>;
 
   // Menu, ingredients and recipes
-  listItems(kind?: ItemKind): Promise<ProductWithStock[]>;
+  /**
+   * Manager: the menu and/or ingredients. Archived items are left out unless `includeArchived` is true; they then come
+   * back with `active: false`, so the catalogue screen can offer `restoreItem` on them. (Ingredients are not part of the item catalogue: archive and
+   * restore those with `updateProduct(id, { active })`.)
+   */
+  listItems(kind?: ItemKind, opts?: { includeArchived?: boolean }): Promise<ProductWithStock[]>;
   getRecipe(productId: string): Promise<Recipe>;
   setRecipe(productId: string, lines: { ingredientId: string; qty: number }[]): Promise<Recipe>;
   recipeCosts(): Promise<Record<string, number>>;
@@ -972,6 +981,7 @@ export const channels: (keyof TillbaseApi)[] = [
   "getAvailability",
   "getOwnerView",
   "setOwnerView",
+  "setOwnerViewNetwork",
   "createOwnerPairing",
   "revokeOwnerDevice",
   "saveAvailabilityRules",

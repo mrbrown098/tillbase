@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { networkInterfaces } from "node:os";
 import {
   CategoryService,
   ItemCatalogService,
@@ -11,6 +12,7 @@ import {
   BundleService,
   AvailabilityService,
   OwnerViewService,
+  type OwnerViewStatus,
   VariantStockService,
   rulesFor,
   unavailableReason,
@@ -107,6 +109,10 @@ export function createHandlers(
     /** Where the database file is. Needed so a restore can leave a note in the audit trail of the restored data. */
     dbPath?: string;
     afterShiftClose?: () => void;
+    /** Called after the owner changes the phone view settings, so the listener can start, stop or move. */
+    ownerViewChanged?: () => void | Promise<void>;
+    /** Where the phone view is really listening now, and why it could not start, if that is so. */
+    ownerViewState?: () => { listening: { host: string; port: number } | null; problem: string | null };
     /** Sponsor line and update check, supplied by the Electron main process (tests pass fakes). */
     ads?: { current: () => Promise<AdView | null>; open: (id: string) => Promise<void> };
     updates?: { check: (force?: boolean) => Promise<UpdateInfo | null>; openDownload: () => Promise<void> };
@@ -141,6 +147,17 @@ export function createHandlers(
   const bundles = new BundleService(db);
   const availability = new AvailabilityService(db);
   const ownerView = new OwnerViewService(db, now);
+  /** The settings status plus what the app knows about the listener: is it up, why not, and what to type on the phone. */
+  const ownerViewStatus = (): OwnerViewStatus => {
+    const st = ownerView.status();
+    const state = hooks.ownerViewState?.();
+    if (!state) return st;
+    const l = state.listening;
+    const urls = !l ? [] : l.host === "0.0.0.0"
+      ? Object.values(networkInterfaces()).flat().filter((i) => i && i.family === "IPv4" && !i.internal).map((i) => `http://${i!.address}:${l.port}`)
+      : [`http://127.0.0.1:${l.port}`];
+    return { ...st, listening: l !== null, problem: state.problem, urls };
+  };
   const variantStock = new VariantStockService(db);
   const itemsCat = new ItemCatalogService(db);
   const templatesCat = new TemplateService(db);
@@ -153,24 +170,25 @@ export function createHandlers(
   };
   const nameOfItem = (id: string) => itemsCat.get(id)?.name ?? "an item";
   const capped = <T,>(rows: T[], n = 200) => ({ rows: rows.slice(0, n), more: Math.max(0, rows.length - n) });
-  const inventory = new InventoryService(db);
-  const sales = new SaleService(db, receiptPrefix, () => new Date(now()));
+  const clock = () => new Date(now()); // the one clock for timestamps and availability
+  const inventory = new InventoryService(db, clock);
+  const sales = new SaleService(db, receiptPrefix, clock);
   const reports = new ReportService(db);
   const settings = new SettingsService(db);
   const users = new UserService(db, now);
-  const shifts = new ShiftService(db);
+  const shifts = new ShiftService(db, clock);
   const recipes = new RecipeService(db);
-  const purchases = new PurchaseService(db);
-  const purchaseOrders = new PurchaseOrderService(db, purchases);
+  const purchases = new PurchaseService(db, clock);
+  const purchaseOrders = new PurchaseOrderService(db, purchases, clock);
   const expenses = new ExpenseService(db);
   const labour = new LabourService(db);
   const finance = new FinanceService(db);
   const dayClose = new DayCloseService(db);
   const accounting = new AccountingExportService(db);
-  const orders = new OrderService(db, receiptPrefix, () => new Date(now()));
+  const orders = new OrderService(db, receiptPrefix, clock);
   const productCsv = new ProductCsvService(db);
   const customers = new CustomerService(db);
-  const refunds = new RefundService(db);
+  const refunds = new RefundService(db, clock);
   const audit = new AuditService(db);
   /** Write one line of the audit trail. Call it inside the transaction of the thing it describes. */
   const note = (user: User | null, e: Omit<AuditInput, "userId" | "userName">) =>
@@ -498,7 +516,7 @@ export function createHandlers(
     // ---- Owner phone view (the owner manages it here; the phone itself talks to the gateway) ----
     async getOwnerView() {
       authorize("settings.manage");
-      return ownerView.status();
+      return ownerViewStatus();
     },
     async setOwnerView(enabled) {
       const user = authorize("settings.manage");
@@ -507,7 +525,20 @@ export function createHandlers(
         ownerView.setEnabled(enabled === true);
         if (was !== (enabled === true)) note(user, { action: enabled ? "ownerview.enable" : "ownerview.disable", entity: "owner_view", summary: enabled ? "Switched the owner phone view on" : "Switched the owner phone view off" });
       })();
-      return ownerView.status();
+      await hooks.ownerViewChanged?.();
+      return ownerViewStatus();
+    },
+    async setOwnerViewNetwork(port, lan) {
+      const user = authorize("settings.manage");
+      db.transaction(() => {
+        const before = ownerView.network();
+        const after = ownerView.setNetwork({ port, lan: lan === true });
+        if (before.port !== after.port || before.lan !== after.lan) {
+          note(user, { action: "ownerview.network", entity: "owner_view", summary: `Phone view: port ${after.port}, ${after.lan ? "other devices on the shop's WiFi may connect" : "this computer only"}`, detail: { before, after } });
+        }
+      })();
+      await hooks.ownerViewChanged?.();
+      return ownerViewStatus();
     },
     async createOwnerPairing() {
       const user = authorize("settings.manage");
@@ -523,7 +554,7 @@ export function createHandlers(
         const before = ownerView.devices().find((d) => d.id === deviceId);
         const d = ownerView.revoke(deviceId);
         if (before && !before.revokedAt) note(user, { action: "ownerview.revoke", entity: "owner_view", entityId: deviceId, summary: `Removed phone: ${d.name}` });
-        return ownerView.status();
+        return ownerViewStatus();
       })();
     },
     async getAvailability(productId) {
@@ -1222,10 +1253,11 @@ export function createHandlers(
     },
 
     // ---- Menu, ingredients and recipes --------------------------------
-    async listItems(kind = "all") {
+    async listItems(kind = "all", opts = {}) {
       authorize("products.manage");
-      if (kind === "all") return withStock([...products.list({ kind: "product" }), ...products.list({ kind: "ingredient" })]);
-      return withStock(products.list({ kind }));
+      const includeInactive = opts.includeArchived === true; // archived items carry `active: false`
+      if (kind === "all") return withStock([...products.list({ kind: "product", includeInactive }), ...products.list({ kind: "ingredient", includeInactive })]);
+      return withStock(products.list({ kind, includeInactive }));
     },
     async getRecipe(productId) {
       authorize("products.manage");

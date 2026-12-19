@@ -3,6 +3,7 @@ import type { ProductCsvFile, ProductCsvOptions, ProductCsvReport } from "../../
 import { api } from "./api";
 import { useApp } from "./context";
 import { stockLogText } from "./csv-text";
+import { isoDay } from "./format";
 import { Modal } from "./Modal";
 
 type Step = "start" | "preview" | "done";
@@ -25,9 +26,7 @@ const doneText = {
 } as const;
 
 function today(): string {
-  const d = new Date();
-  const two = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+  return isoDay();
 }
 
 function plural(n: number, one: string, many: string): string {

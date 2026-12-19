@@ -11,3 +11,11 @@ coverage/
 .env
 release/
 smoke-output/
+
+# A customer's own data (menus, price lists, exports) must never be committed. Keep it outside the repository;
+# these patterns are only a safety net. See docs/private-menu-import.md.
+/private/
+*.private.csv
+*.private.xlsx
+/shop-data/
+/ShopData/

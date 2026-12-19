@@ -92,7 +92,7 @@ export { allocateDiscount, splitByWeight, totalsAfterDiscount } from "./discount
 export { PurchaseOrderService } from "./purchase-orders.js";
 export type {
   PurchaseOrder, PurchaseOrderInput, PurchaseOrderLine, PurchaseOrderLineInput, PurchaseOrderReceipt,
-  PurchaseOrderStatus, ReceiveInput, StatementEntry, SupplierStatement,
+  PurchaseOrderStatus, ReceiveInput, VersionQty, StatementEntry, SupplierStatement,
 } from "./purchase-orders.js";
 export { creditBalance } from "./customers.js";
 export type { Debtor, Statement, StatementRow } from "./customers.js";
