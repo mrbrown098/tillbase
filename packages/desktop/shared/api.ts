@@ -753,7 +753,8 @@ export interface TillbaseApi {
 
   // Catalogue CSV v2 (products.manage): one row per variant. See docs/catalog-csv.md.
   catalogCsvTemplate(): Promise<string>;
-  exportCatalogCsv(): Promise<string>;
+  /** The whole catalogue as CSV. `versionStock: true` adds the optional `version_stock` column (each version's stock level, for items that keep stock per version; blank for the rest). Off by default. */
+  exportCatalogCsv(opts?: { versionStock?: boolean }): Promise<string>;
   /** What importing this file would do. Saves nothing. An import is only allowed for a file and choices that were previewed. */
   previewCatalogCsv(text: string, options?: CatalogCsvChoices): Promise<CatalogCsvResult>;
   /** Takes a backup first, then imports in one transaction. If the backup fails nothing is imported. */
