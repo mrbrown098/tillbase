@@ -29,6 +29,11 @@ files:
   - "!node_modules/better-sqlite3/build/Release/sqlite3.a"
   - "!node_modules/better-sqlite3/build/Release/test_extension.node"
 
+# The owner phone page (built by packages/portal/build.mjs) is served by the phone-view server from resources/portal.
+extraResources:
+  - from: ../portal/dist
+    to: portal
+
 # Installers are attached to GitHub Releases by .github/workflows/release.yml, not by electron-builder
 # (the scripts always pass --publish never). Declaring the provider keeps electron-builder from
 # failing while it writes its update metadata. The app does not contain an auto-updater.
