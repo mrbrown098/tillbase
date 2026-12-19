@@ -20,6 +20,14 @@ import { migrations } from "./migrations.js";
 /** The only file names Tillbase writes, lists, prunes and restores: tillbase-YYYY-MM-DD.sqlite. */
 export const backupNamePattern = /^tillbase-\d{4}-\d{2}-\d{2}\.sqlite$/;
 
+/**
+ * The safety copy made automatically just before an update upgrades the data: tillbase-before-update-<old>_to_<new>-YYYYMMDD-HHMMSS.sqlite
+ * (versions as the app names them, such as 0.6.0). They are listed and can be restored like any backup, but the daily
+ * clean-up never removes them; `prepareForUpdate` keeps the newest few itself.
+ */
+export const preUpdateNamePattern = /^tillbase-before-update-[A-Za-z0-9._]{1,40}-\d{8}-\d{6}\.sqlite$/;
+const isBackupName = (name: string): boolean => backupNamePattern.test(name) || preUpdateNamePattern.test(name);
+
 /** Remove all but the newest `keep` backups in `dir`. Only files named like our own backups are touched. */
 function pruneBackups(dir: string, keep: number): void {
   const old = readdirSync(dir)
@@ -75,7 +83,7 @@ export function listBackups(dir: string): BackupFile[] {
   }
   const files: BackupFile[] = [];
   for (const name of names) {
-    if (!backupNamePattern.test(name)) continue;
+    if (!isBackupName(name)) continue;
     try {
       const st = statSync(join(dir, name));
       if (st.isFile()) files.push({ name, sizeBytes: st.size, modifiedAt: st.mtime.toISOString() });
@@ -452,7 +460,7 @@ export class BackupManager {
    * crafted request can never point this at some other file. See `restoreFromBackup`.
    */
   restore(name: string, where: BackupWhere, closeLive: () => void): RestoreResult {
-    if (typeof name !== "string" || !backupNamePattern.test(name)) {
+    if (typeof name !== "string" || !isBackupName(name)) {
       throw new Error("That is not one of Tillbase's backup files.");
     }
     if (where !== "computer" && where !== "second") throw new Error("Choose where the backup is kept.");

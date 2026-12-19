@@ -928,6 +928,15 @@ export const migrations: Migration[] = [
       ALTER TABLE owner_view_config ADD COLUMN lan INTEGER NOT NULL DEFAULT 0 CHECK (lan IN (0, 1));
     `,
   },
+  {
+    // Owner phone view from outside the shop (optional tunnel): tunnel_host NULL means tunnel mode is off. How long a phone stays signed in.
+    version: 22,
+    sql: `
+      ALTER TABLE owner_view_config ADD COLUMN tunnel_host TEXT;
+      ALTER TABLE owner_view_config ADD COLUMN session_hours INTEGER NOT NULL DEFAULT 8 CHECK (session_hours BETWEEN 1 AND 72);
+      ALTER TABLE owner_view_config ADD COLUMN idle_minutes INTEGER NOT NULL DEFAULT 120 CHECK (idle_minutes = 0 OR idle_minutes BETWEEN 5 AND 1440);
+    `,
+  },
 ];
 
 /** Apply any migrations that have not run yet. Safe to call on every start. */

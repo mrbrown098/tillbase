@@ -31,6 +31,10 @@
       "types": "./dist/charts.d.ts",
       "default": "./dist/charts.js"
     },
+    "./dates": {
+      "types": "./dist/dates.d.ts",
+      "default": "./dist/dates.js"
+    },
     "./report-range": {
       "types": "./dist/report-range.d.ts",
       "default": "./dist/report-range.js"

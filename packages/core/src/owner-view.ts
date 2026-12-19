@@ -25,7 +25,6 @@ import { dayEndISO, dayStartISO, localDate } from "./dates.js";
 
 const CODE_TTL_MS = 5 * 60_000;
 const CODE_MAX_FAILS = 5;
-const SESSION_TTL_MS = 8 * 3_600_000;
 const MAX_SESSIONS = 50;
 const MAX_DEVICES = 10;
 const DENIED_AUDIT_EVERY_MS = 60_000;
@@ -66,6 +65,10 @@ export interface OwnerViewStatus {
   port: number;
   lan: boolean;
   devices: OwnerViewDevice[];
+  /** Tunnel mode: the public host name, or null when it is off. */
+  tunnelHost: string | null;
+  sessionHours: number;
+  idleMinutes: number;
   /** Whether the listener is really up. False while off, and also when it is on but could not start (see `problem`). Filled in by the app, not the database. */
   listening?: boolean;
   /** Why it could not start, in plain words (for example the port is already used by another program). */
@@ -74,6 +77,22 @@ export interface OwnerViewStatus {
   urls?: string[];
 }
 export interface OwnerViewNetwork { port: number; lan: boolean }
+/**
+ * Optional tunnel mode (the owner's own Cloudflare Tunnel or Tailscale, see docs/owner-view.md). `host` is the public name the phone types
+ * (for example `shop.example.com`); `null` means tunnel mode is off and no proxy header is ever believed. Sessions: how long a phone stays
+ * signed in (`sessionHours`, 1 to 72) and how long it may sit unused (`idleMinutes`, 0 for never, else 5 to 1440). The phone signs in again by itself.
+ */
+export interface OwnerViewTunnel { host: string | null; sessionHours: number; idleMinutes: number }
+
+/** The bare host name for tunnel mode: accepts what an owner may paste (`https://Shop.Example.com/`), refuses anything that is not a plain https host name. */
+export function normalizeTunnelHost(input: string): string {
+  let h = String(input ?? "").trim().toLowerCase();
+  if (/^http:\/\//.test(h)) throw new Error("Use the https address of the tunnel, not http");
+  h = h.replace(/^https:\/\//, "");
+  while (h.endsWith("/")) h = h.slice(0, -1); // not a regular expression: a long run of slashes cannot make it slow
+  if (!/^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(h)) throw new Error("Type only the tunnel's host name, for example shop.example.com");
+  return h;
+}
 
 /** Management side: used by the app (owner only, in the handlers) and by the gateway for the credential checks. */
 export class OwnerViewService {
@@ -97,8 +116,20 @@ export class OwnerViewService {
     this.db.prepare("UPDATE owner_view_config SET port = ?, lan = ?, updated_at = ? WHERE id = 1").run(n.port, n.lan === true ? 1 : 0, new Date(this.now()).toISOString());
     return this.network();
   }
+  tunnel(): OwnerViewTunnel {
+    const r = this.db.prepare("SELECT tunnel_host, session_hours, idle_minutes FROM owner_view_config WHERE id = 1").get() as { tunnel_host: string | null; session_hours: number; idle_minutes: number };
+    return { host: r.tunnel_host, sessionHours: r.session_hours, idleMinutes: r.idle_minutes };
+  }
+  setTunnel(t: { host: string | null; sessionHours: number; idleMinutes: number }): OwnerViewTunnel {
+    const host = t.host === null || String(t.host).trim() === "" ? null : normalizeTunnelHost(t.host);
+    if (!Number.isInteger(t.sessionHours) || t.sessionHours < 1 || t.sessionHours > 72) throw new Error("A phone can stay signed in for 1 to 72 hours");
+    if (!Number.isInteger(t.idleMinutes) || (t.idleMinutes !== 0 && (t.idleMinutes < 5 || t.idleMinutes > 1440))) throw new Error("Sign out an unused phone after 5 to 1440 minutes, or 0 for never");
+    this.db.prepare("UPDATE owner_view_config SET tunnel_host = ?, session_hours = ?, idle_minutes = ?, updated_at = ? WHERE id = 1").run(host, t.sessionHours, t.idleMinutes, new Date(this.now()).toISOString());
+    return this.tunnel();
+  }
   status(): OwnerViewStatus {
-    return { enabled: this.isEnabled(), ...this.network(), devices: this.devices() };
+    const t = this.tunnel();
+    return { enabled: this.isEnabled(), ...this.network(), devices: this.devices(), tunnelHost: t.host, sessionHours: t.sessionHours, idleMinutes: t.idleMinutes };
   }
   devices(): OwnerViewDevice[] {
     return (this.db.prepare("SELECT id, name, created_at, last_used_at, revoked_at FROM owner_view_devices ORDER BY created_at DESC").all() as { id: string; name: string; created_at: string; last_used_at: string | null; revoked_at: string | null }[])
@@ -213,7 +244,7 @@ export interface TopItemsView { currency: string; date: string; items: { name: s
 export class OwnerViewGateway {
   private readonly svc: OwnerViewService;
   private readonly audit: AuditService;
-  private readonly sessions = new Map<string, { deviceId: string; deviceName: string; expiresAt: number }>();
+  private readonly sessions = new Map<string, { deviceId: string; deviceName: string; expiresAt: number; lastSeen: number }>();
   private readonly perClient: FailureLimiter;
   private readonly overall: FailureLimiter;
   private readonly lastDeniedNote = new Map<string, number>();
@@ -283,23 +314,34 @@ export class OwnerViewGateway {
     this.perClient.ok(key);
     if (this.sessions.size >= MAX_SESSIONS) this.sweep(true);
     const token = `tbos.${randomBytes(32).toString("base64url")}`;
-    const expiresAt = this.now() + SESSION_TTL_MS;
-    this.sessions.set(token, { deviceId: d.id, deviceName: d.name, expiresAt });
+    const expiresAt = this.now() + this.svc.tunnel().sessionHours * 3_600_000;
+    this.sessions.set(token, { deviceId: d.id, deviceName: d.name, expiresAt, lastSeen: this.now() });
     this.audit.record({ action: "ownerview.signin", entity: "owner_view", entityId: d.id, summary: `Phone signed in: ${d.name}`, userName: `Phone: ${d.name}` });
     return { ok: true, data: { session: token, expiresAt: new Date(expiresAt).toISOString() } };
   }
 
+  /** A session is over when its time is up or, if the owner set an idle limit, when it sat unused for that long. */
+  private over(s: { expiresAt: number; lastSeen: number }, t: number): boolean {
+    const idle = this.svc.tunnel().idleMinutes;
+    return s.expiresAt <= t || (idle > 0 && t - s.lastSeen > idle * 60_000);
+  }
+
   private sweep(force = false): void {
     const t = this.now();
-    for (const [k, v] of this.sessions) if (v.expiresAt <= t) this.sessions.delete(k);
+    for (const [k, v] of this.sessions) if (this.over(v, t)) this.sessions.delete(k);
     if (force && this.sessions.size >= MAX_SESSIONS) { const oldest = [...this.sessions.entries()].sort((a, b) => a[1].expiresAt - b[1].expiresAt)[0]; if (oldest) this.sessions.delete(oldest[0]); }
   }
 
   private read(req: Exclude<OwnerViewRequest, { op: "pair" | "signIn" | "signOut" }>, key: string): OwnerViewResult {
     const lim = this.limited(key);
     if (lim) return lim;
+    const sessionKey = String((req as { session?: unknown }).session ?? "");
+    const held = this.sessions.get(sessionKey);
+    // A phone whose session simply ran out is not a wrong guess: it signs in again without counting against it.
+    if (held && this.over(held, this.now())) { this.sessions.delete(sessionKey); return bad("UNAUTHORIZED", "Sign in again"); }
     this.sweep();
-    const s = this.sessions.get(String((req as { session?: unknown }).session ?? ""));
+    const s = this.sessions.get(sessionKey);
+    if (s) s.lastSeen = this.now();
     if (!s || !this.svc.deviceActive(s.deviceId)) {
       if (s) this.sessions.delete(String((req as { session: string }).session));
       this.failed(key, req.op, "no valid session");

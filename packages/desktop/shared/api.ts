@@ -676,6 +676,14 @@ export interface TillbaseApi {
   setOwnerView(enabled: boolean): Promise<OwnerViewStatus>;
   /** Owner only. The port the phone view listens on (1024 to 65535) and whether other devices on the shop's WiFi may connect (`lan`) or only this computer. Audited. */
   setOwnerViewNetwork(port: number, lan: boolean): Promise<OwnerViewStatus>;
+  /**
+   * Owner only. Optional tunnel mode, for opening the phone view from outside the shop through the owner's own Cloudflare Tunnel or Tailscale.
+   * `host` is the tunnel's public name (for example "shop.example.com"; a pasted https:// address is cleaned up), or null to switch tunnel mode off (the default).
+   * Only while a host is set are the tunnel's forwarded headers believed (and only from this computer), each phone then gets its own lock-out, and the
+   * request must arrive over https for exactly that host. `sessionHours` 1 to 72 is how long a phone stays signed in; `idleMinutes` 0 or 5 to 1440 signs out an unused phone.
+   * Audited. The status then reports `tunnelHost`, `sessionHours` and `idleMinutes`.
+   */
+  setOwnerViewTunnel(host: string | null, sessionHours: number, idleMinutes: number): Promise<OwnerViewStatus>;
   /** Owner only. A one-time code to type on the phone, valid 5 minutes. Needs the view to be on. Audited. */
   createOwnerPairing(): Promise<{ code: string; expiresAt: string }>;
   /** Owner only. Remove a paired phone: its credential and sessions stop working at once. Audited. */
@@ -745,7 +753,8 @@ export interface TillbaseApi {
 
   // Catalogue CSV v2 (products.manage): one row per variant. See docs/catalog-csv.md.
   catalogCsvTemplate(): Promise<string>;
-  exportCatalogCsv(): Promise<string>;
+  /** The whole catalogue as CSV. `versionStock: true` adds the optional `version_stock` column (each version's stock level, for items that keep stock per version; blank for the rest). Off by default. */
+  exportCatalogCsv(opts?: { versionStock?: boolean }): Promise<string>;
   /** What importing this file would do. Saves nothing. An import is only allowed for a file and choices that were previewed. */
   previewCatalogCsv(text: string, options?: CatalogCsvChoices): Promise<CatalogCsvResult>;
   /** Takes a backup first, then imports in one transaction. If the backup fails nothing is imported. */
@@ -982,6 +991,7 @@ export const channels: (keyof TillbaseApi)[] = [
   "getOwnerView",
   "setOwnerView",
   "setOwnerViewNetwork",
+  "setOwnerViewTunnel",
   "createOwnerPairing",
   "revokeOwnerDevice",
   "saveAvailabilityRules",

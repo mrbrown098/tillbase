@@ -540,6 +540,18 @@ export function createHandlers(
       await hooks.ownerViewChanged?.();
       return ownerViewStatus();
     },
+    async setOwnerViewTunnel(host, sessionHours, idleMinutes) {
+      const user = authorize("settings.manage");
+      db.transaction(() => {
+        const before = ownerView.tunnel();
+        const after = ownerView.setTunnel({ host, sessionHours, idleMinutes });
+        if (before.host !== after.host || before.sessionHours !== after.sessionHours || before.idleMinutes !== after.idleMinutes) {
+          note(user, { action: "ownerview.tunnel", entity: "owner_view", summary: `Phone view from outside the shop: ${after.host ? `tunnel ${after.host}` : "off"}, signed in for ${after.sessionHours} h, ${after.idleMinutes ? `signed out after ${after.idleMinutes} min unused` : "no idle limit"}`, detail: { before, after } });
+        }
+      })();
+      await hooks.ownerViewChanged?.();
+      return ownerViewStatus();
+    },
     async createOwnerPairing() {
       const user = authorize("settings.manage");
       return db.transaction(() => {
@@ -966,9 +978,9 @@ export function createHandlers(
       authorize("products.manage");
       return catalogCsv.templateCsv({ bom: true });
     },
-    async exportCatalogCsv() {
+    async exportCatalogCsv(opts) {
       authorize("products.manage");
-      return catalogCsv.exportCsv({ bom: true });
+      return catalogCsv.exportCsv({ bom: true, versionStock: opts?.versionStock === true });
     },
     async previewCatalogCsv(text, options = {}) {
       authorize("products.manage");
@@ -999,8 +1011,8 @@ export function createHandlers(
         if (r.batchId) {
           note(user, {
             action: "catalog.import", entity: "menu_import_batch", entityId: r.batchId,
-            summary: `Imported a catalogue file: ${r.itemsCreated} item${r.itemsCreated === 1 ? "" : "s"} and ${r.variantsCreated} variant${r.variantsCreated === 1 ? "" : "s"} added, ${r.itemsUpdated + r.variantsUpdated} changed`,
-            detail: { file: fileName ?? null, rows: r.rowsTotal, itemsCreated: r.itemsCreated, itemsUpdated: r.itemsUpdated, variantsCreated: r.variantsCreated, variantsUpdated: r.variantsUpdated, categoriesCreated: r.categoriesCreated, skipped: r.skipped, failed: r.failed, backup: String(backupName) },
+            summary: `Imported a catalogue file: ${r.itemsCreated} item${r.itemsCreated === 1 ? "" : "s"} and ${r.variantsCreated} variant${r.variantsCreated === 1 ? "" : "s"} added, ${r.itemsUpdated + r.variantsUpdated} changed${r.stockChanged ? `, stock set for ${r.stockChanged} version${r.stockChanged === 1 ? "" : "s"}` : ""}`,
+            detail: { file: fileName ?? null, rows: r.rowsTotal, itemsCreated: r.itemsCreated, itemsUpdated: r.itemsUpdated, variantsCreated: r.variantsCreated, variantsUpdated: r.variantsUpdated, categoriesCreated: r.categoriesCreated, stockChanged: r.stockChanged, skipped: r.skipped, failed: r.failed, backup: String(backupName) },
           });
         }
         return r;
@@ -1014,7 +1026,7 @@ export function createHandlers(
       const user = authorize("products.manage");
       return db.transaction(() => {
         const r = catalogCsv.undoLast();
-        note(user, { action: "catalog.import_undo", entity: "menu_import_batch", entityId: r.batchId, summary: `Undid the last catalogue import: ${r.removed} removed, ${r.restored} put back`, detail: { ...r } });
+        note(user, { action: "catalog.import_undo", entity: "menu_import_batch", entityId: r.batchId, summary: `Undid the last catalogue import: ${r.removed} removed, ${r.restored} put back${r.stockRestored ? `, stock put back for ${r.stockRestored} version${r.stockRestored === 1 ? "" : "s"}` : ""}`, detail: { ...r } });
         return r;
       })();
     },

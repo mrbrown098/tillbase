@@ -40,34 +40,60 @@ To stop a phone: *Settings, Phone view*, press **Remove** next to it. To stop ev
 
 ## Optional, owner's decision: use it away from the shop
 
-By default the phone view works only on the shop's WiFi. Seeing the numbers from outside the shop needs a way to reach the shop computer from the internet. **This is optional and is the owner's decision.** Tillbase does not set it up, does not use any online service of its own, and does not need it. If you do nothing, nothing is exposed.
+> **Read this first.**
+> - This is **optional**. Tillbase works fully without it, and if you do nothing, nothing is exposed.
+> - **The shop computer must be switched on, awake, connected to the internet, and Tillbase must be open** (with the tunnel program running) for your phone to see anything. If the computer is off or asleep, the phone shows an error. Nothing is stored anywhere else; there is no copy online.
+> - It is the **owner's decision**. Tillbase does not set it up, uses no online service of its own, and does not track anything. The tunnel programs below are separate products with their own accounts, terms and security. Their menus change, so follow their own instructions where these differ.
+> - Do not do this if you are not comfortable keeping the computer's Windows or macOS updated and its login password private.
 
-Two free options that other people use are below. They are separate products with their own terms, accounts and security; read their own instructions first, because the steps and menus change.
+Two free options are described. **Tailscale is the safer one** (only your own devices can reach the computer). **Cloudflare Tunnel** gives a public web address that anyone could open, though they still need a paired phone to see numbers.
 
-**Whichever you choose:**
-- Turning on a tunnel makes the page reachable from outside the shop. The sign-in still needs a paired phone, but you are now relying on that and on the tunnel provider. If you are not sure, leave it off.
-- Remove old phones, and turn **Phone view** off when you do not need it.
-- Behind a tunnel every request reaches Tillbase from the computer itself, so Tillbase cannot tell phones apart by address. Wrong-code lock-outs then apply to all remote phones together (a stranger guessing can lock you out for a few minutes; they cannot get in by guessing).
+### Before you start (both options)
+
+1. On the shop computer, sign in to Tillbase as the owner and open *Settings, Phone view*. Turn **Phone view** on.
+2. Leave **Let phones on this WiFi connect** off unless you also want the phone to work on the shop WiFi. (For outside use it is not needed.)
+3. Pair your phone **while you are in the shop** on the shop WiFi (steps 1 to 6 above) if you can. Then the phone already holds its key.
 
 ### Option 1: Tailscale (a private network for your own devices)
 
-Only devices you sign in to your own Tailscale account can reach the computer. Nothing is open to the whole internet.
+Only devices you sign in to your own Tailscale account can reach the computer.
 
-1. Install Tailscale on the shop computer and on your phone, and sign in with the same account on both.
-2. In Tillbase, *Settings, Phone view*: turn **Phone view** on. Leave **Let phones on this WiFi connect** off if you use Tailscale's `serve` feature (step 3, option A), or turn it on for step 3, option B.
-3. Either
-   - **A (recommended):** on the shop computer run `tailscale serve --bg 8787`. Tailscale then gives your devices a private `https://` address ending in `.ts.net`; open that on the phone. Check `tailscale serve --help` if the command has changed.
-   - **B:** turn on **Let phones on this WiFi connect**, and on the phone open `http://` followed by the computer's Tailscale address (shown in the Tailscale app, starts with `100.`) and `:8787`.
-4. Pair the phone as in the WiFi steps above.
+1. Make a free account at tailscale.com. Install Tailscale on the shop computer and on your phone, and sign in with the **same account** on both.
+2. On the shop computer, open a terminal (Windows: *Start*, type `PowerShell`, open it. Mac: *Terminal*) and run:
+   `tailscale serve --bg 8787`
+   Tailscale prints an address like `https://shop-pc.tail1234.ts.net`. That is your tunnel address. (If the command is not recognised, the Tailscale instructions for "Tailscale Serve" show the current form.)
+3. In Tillbase, *Settings, Phone view, Tunnel*, type the name part of that address (`shop-pc.tail1234.ts.net`; pasting the whole `https://` address is fine) and press **Save**. Leave the two time limits as they are unless you want a phone signed out sooner.
+4. On the phone, with Tailscale switched on, open the address in the browser. You should see the Tillbase page.
+5. If you did not pair the phone in the shop: on the computer press **Make a code**, type it on the phone, name the phone and press **Connect**.
+
+To stop: run `tailscale serve reset` on the computer, or switch Tailscale off. Also clear the Tunnel box in Tillbase.
 
 ### Option 2: Cloudflare Tunnel (a public web address that points to the computer)
 
-This gives the page a web address anyone on the internet can open (they still need a paired phone to see numbers). Prefer Option 1 if you are unsure.
+This needs a free Cloudflare account **and a web domain you own** (a few dollars a year) for a stable address. Cloudflare's quick test address changes each time, and Tillbase must be told the address, so it is not practical for daily use.
 
-1. Install Cloudflare's `cloudflared` on the shop computer (from Cloudflare's own site).
-2. In Tillbase, *Settings, Phone view*: turn **Phone view** on and leave **Let phones on this WiFi connect** off.
-3. For a quick, temporary test, run `cloudflared tunnel --url http://localhost:8787`. It prints an `https://` address; open it on the phone. The address changes each time. For a permanent address, follow Cloudflare's instructions for a named tunnel, which needs a free Cloudflare account and a domain.
-4. Pair the phone as above. When you finish, stop the `cloudflared` program: the tunnel closes.
+1. Make a free Cloudflare account and add your domain to it (Cloudflare explains how).
+2. Install `cloudflared` on the shop computer from Cloudflare's own site.
+3. Follow Cloudflare's guide "Create a locally-managed tunnel" (or the dashboard's *Zero Trust, Networks, Tunnels*). Point a name such as `shop.yourdomain.com` at **`http://localhost:8787`**. Do **not** change the "Host header" setting; leave it as Cloudflare sets it.
+4. Make the tunnel start with the computer if you want it always available (Cloudflare's guide calls this installing `cloudflared` as a service).
+5. In Tillbase, *Settings, Phone view, Tunnel*, type `shop.yourdomain.com` and press **Save**.
+6. On the phone, open `https://shop.yourdomain.com`. Pair it with a code from the computer if it has not been paired yet.
+
+To stop: stop the `cloudflared` service on the computer and clear the Tunnel box in Tillbase.
+
+### If the phone shows an error
+
+- **"Not allowed" or nothing loads:** the name typed in Tillbase's Tunnel box must be exactly the address on the phone, without `https://` or a slash at the end. Check for a typo.
+- **"This phone was removed. Connect it again."** The phone was removed in Tillbase, or its key was lost. Make a new code and pair again.
+- **Works in the shop but not outside:** is the shop computer on, awake, online, with Tillbase and the tunnel program running? Power-saving "sleep" is the usual reason; set the computer not to sleep while plugged in.
+- **"Too many tries":** wait a few minutes. A phone that is wrongly typing a code is locked on its own; other phones are not affected.
+
+### Good habits
+
+- Remove old phones in *Settings, Phone view*, and turn **Phone view** off when you do not need it.
+- A phone is signed out after the number of hours you choose (default 8) and after being unused for a while (default 2 hours). It signs in again by itself using its key, so this does not bother you. Lower the numbers if you share the phone.
+- A lost phone: remove it in *Settings, Phone view* straight away. It stops working immediately.
+- Anyone guessing can still make the phone view refuse new sign-ins for a few minutes after many wrong tries from many places; they cannot get in by guessing. Phones already signed in keep working.
 
 ---
 
@@ -79,7 +105,18 @@ This gives the page a web address anyone on the internet can open (they still ne
 - `packages/desktop/electron/owner-view-page.ts`: the small built-in page, used only when the portal's built folder is not there. Its folder is `TILLBASE_PORTAL_DIR`, else `resources/portal` (installed) or `packages/portal/dist` (development).
 
 ### Settings (owner only, `settings.manage`, all audited)
-`getOwnerView()` returns `{enabled, port, lan, devices, listening, problem, urls}`: `listening` says whether the listener is really up, `problem` says in plain words why not (for example the port is taken), and `urls` are the addresses to type on the phone (this computer's only, or each of its network addresses when the shop-network option is on). The set calls return the same status after the listener has been brought up or stopped. `setOwnerView(enabled)`, `setOwnerViewNetwork(port, lan)` (port 1024 to 65535, default 8787; `lan` false binds `127.0.0.1`, true binds `0.0.0.0`), `createOwnerPairing()`, `revokeOwnerDevice(id)`. Audit actions: `ownerview.enable`, `.disable`, `.network`, `.code`, `.pair`, `.signin`, `.read`, `.denied`, `.revoke`. Switching off ends every session and stops the listener.
+`getOwnerView()` returns `{enabled, port, lan, devices, listening, problem, urls}`: `listening` says whether the listener is really up, `problem` says in plain words why not (for example the port is taken), and `urls` are the addresses to type on the phone (this computer's only, or each of its network addresses when the shop-network option is on). The set calls return the same status after the listener has been brought up or stopped. `getOwnerView()` also returns `tunnelHost` (null while tunnel mode is off), `sessionHours` and `idleMinutes`. `setOwnerView(enabled)`, `setOwnerViewTunnel(host, sessionHours, idleMinutes)` (see "Tunnel mode"), `setOwnerViewNetwork(port, lan)` (port 1024 to 65535, default 8787; `lan` false binds `127.0.0.1`, true binds `0.0.0.0`), `createOwnerPairing()`, `revokeOwnerDevice(id)`. Audit actions: `ownerview.enable`, `.disable`, `.network`, `.tunnel`, `.code`, `.pair`, `.signin`, `.read`, `.denied`, `.revoke`. Switching off ends every session and stops the listener.
+
+### Tunnel mode
+Off by default (`tunnelHost` null). The owner's tunnel program (Cloudflare Tunnel or Tailscale) runs on the same computer and connects to the listener from `127.0.0.1`. Tunnel mode changes how a request is read, and only when all of these hold: a tunnel host is set, the connection comes from loopback, and the request carries `X-Forwarded-For`. Otherwise no forwarded header is read at all (a forged `X-Forwarded-For` with tunnel mode off changes nothing).
+
+- **Phone address / lock-out key:** the last `X-Forwarded-For` entry (the one the tunnel wrote itself; anything the caller put before it is ignored). IPv6 is reduced to its /64, because a phone's IPv6 address changes within it. Each phone therefore has its own failed-attempt count.
+- **Public host:** `X-Forwarded-Host`, else `Host`, must equal the owner's tunnel host, else 421.
+- **https only:** `X-Forwarded-Proto` must be `https`, else 403.
+- **Origin:** if present it must be exactly `https://<tunnel host>`, else 403.
+- Direct access from this computer (no `X-Forwarded-For`) behaves as before.
+- **Host name rules** (`setOwnerViewTunnel`): a pasted `https://Shop.Example.com/` is cleaned to `shop.example.com`; `http://`, IP addresses, ports, paths and credentials are refused.
+- **Sessions:** `sessionHours` (1 to 72, default 8) is the most a phone stays signed in; `idleMinutes` (0 for no limit, else 5 to 1440, default 120) signs out a phone that has not been used for that long. These apply with or without tunnel mode. A session that ran out gives 401 "Sign in again", which the page answers by signing in again with the stored credential; it does not count as a wrong guess.
 
 ### HTTP interface
 `POST /api/owner/<op>`, `Content-Type: application/json`, body up to 4 KB. A session goes in `Authorization: Bearer <session>` or in the body as `session`.
@@ -103,12 +140,13 @@ Replies are `{ok:true,data}` or `{ok:false, code, message, retryAfterSec?}`. Sta
 - No CORS headers, ever; a request carrying an `Origin` that is not the page's own is refused; preflight refused.
 - Headers on every response: a content-security policy (`default-src 'self'`, `frame-ancestors 'none'`), `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, same-origin resource and opener policies; `Cache-Control: no-store` on the API.
 - Header and request time-outs, a 4 KB body limit, at most 50 connections.
-- Credentials: pairing code of 9 digits (5 minutes, burned after 5 wrong tries), device credential `tbov1.<id>.<secret>` (256-bit secret, salted scrypt hash stored, up to 10 phones), session `tbos.<random>` (8 hours, memory only, tied to a device that must still be active on every call).
+- Credentials: pairing code of 9 digits (5 minutes, burned after 5 wrong tries), device credential `tbov1.<id>.<secret>` (256-bit secret, salted scrypt hash stored, up to 10 phones), session `tbos.<random>` (8 hours by default, set by the owner; also ends after the idle limit; memory only, tied to a device that must still be active on every call).
 - Failed pair or sign-in: 5 per client per 15 minutes locks that client for 15 minutes; 30 across all clients locks unauthenticated steps for 5 minutes. Refused attempts are audited at most once a minute per client.
 
 ### Known limits
 - Plain HTTP. TLS is not built in; use a trusted WiFi or a tunnel that adds it.
-- Behind a tunnel or reverse proxy the client address is the proxy's, so the per-client lock-out is shared. Tillbase does not read `X-Forwarded-For`, because trusting it without knowing the proxy would let a caller pick its own address.
+- Tunnel mode trusts the forwarded headers of anything that connects from this computer. A program on the same computer could therefore pick its own address; it already sits behind the owner's login to the machine, so this is accepted. Use a tunnel program that runs on this computer, not a proxy on another machine.
+- The 30-failures limit across all phones is still shared: a stranger who guesses can block new sign-ins for 5 minutes (phones already signed in keep working).
 - Read only. No writes, customer data, profit or cost, push notifications or remote revocation from the phone.
 - Amounts are minor units; the page shows them with two decimals plus the currency code. A currency that does not use two decimals (such as JPY) would be shown wrongly, as everywhere else in the app today.
 - The server stops when the app closes. There is no background service.

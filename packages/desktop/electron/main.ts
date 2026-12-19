@@ -1,7 +1,7 @@
-import { app, BrowserWindow, ipcMain, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { BackupManager, flushPendingAudit, openDatabase, SettingsService } from "@tillbase/core";
+import { BackupManager, flushPendingAudit, markVersion, openDatabase, prepareForUpdate, SettingsService } from "@tillbase/core";
 import { channels, type IpcResult, type TillbaseApi } from "../shared/api.js";
 import { createAdService } from "./ads.js";
 import { createFileDialogs } from "./files.js";
@@ -71,10 +71,27 @@ function createWindow(): BrowserWindow {
   return win;
 }
 
-void app.whenReady().then(() => {
+void app.whenReady().then(async () => {
   const path = databasePath();
   console.log(`Tillbase data file: ${path}`);
+  // After the owner installs a newer version, the data is upgraded the first time it is opened. Keep a checked copy first.
+  const before = await prepareForUpdate({ dbPath: path, appVersion: app.getVersion() });
+  if (before.status === "made") console.log(`Safety copy before the update: ${before.name}${before.reused ? " (made earlier)" : ""}`);
+  if (before.status === "failed") {
+    const choice = dialog.showMessageBoxSync({
+      type: "warning",
+      title: "Tillbase",
+      message: "Tillbase could not make a safety copy of your shop data before updating.",
+      detail: `${before.reason}\n\nYour data has not been changed. It is safest to close Tillbase, fix this, and open it again.`,
+      buttons: ["Close Tillbase (recommended)", "Update without a copy"],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    });
+    if (choice === 0) { app.exit(0); return; }
+  }
   const db = openDatabase(path);
+  markVersion(path, app.getVersion());
   // A restore leaves a note for the restored data; write it now that the restored file is open.
   if (path !== ":memory:") flushPendingAudit(db, path);
   // Daily copies of the shop's data, kept next to it and, if the owner chose one, in a second place too.
@@ -107,7 +124,7 @@ void app.whenReady().then(() => {
   const ownerViewSettings = new OwnerViewService(db);
   const ownerViewServer = new OwnerViewServer({
     gateway: createOwnerViewGateway(db),
-    config: () => ({ enabled: ownerViewSettings.isEnabled(), ...ownerViewSettings.network() }),
+    config: () => ({ enabled: ownerViewSettings.isEnabled(), tunnelHost: ownerViewSettings.tunnel().host, ...ownerViewSettings.network() }),
     // The portal's built folder: next to the app when installed, in the repository when developing, or where TILLBASE_PORTAL_DIR says.
     portalDir: () => process.env.TILLBASE_PORTAL_DIR || (app.isPackaged ? join(process.resourcesPath, "portal") : join(__dirname, "..", "..", "portal", "dist")),
     log: (line) => console.log(line),

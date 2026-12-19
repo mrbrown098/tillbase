@@ -29,6 +29,7 @@ Headings are matched loosely (case, spaces and `(units)` do not matter). Unknown
 | `price` | Selling price. Required for new rows. On an existing row, blank keeps the current price. |
 | `cost` | Cost price. Blank keeps the current one (0 for new rows). |
 | `active`, `available` | yes/no. `active` no = archived. `available` no = sold out for now. |
+| `version_stock` | **Optional.** The stock level of this version, for an item that keeps stock per version (`docs/variant-stock.md`). See "Stock per version" below. Not in an ordinary export. |
 
 Money uses a dot as the decimal point, or a comma in semicolon-separated files. Existing variants are found by their
 option names and values (case does not matter). On an existing row a blank cell means "leave as it is".
@@ -50,8 +51,19 @@ option names and values (case does not matter). On an existing row a blank cell 
 
 Permissions: all of this needs `products.manage`. Each import and each undo is one audit entry.
 
+## Stock per version (optional column `version_stock`)
+
+For an item that already keeps stock per version, the file can carry each version's stock level. Nothing changes unless you use it.
+
+* **Export:** ask for it (`exportCatalogCsv({ versionStock: true })`) and the file gets a last column `version_stock`: the stock of each version of an item that keeps stock per version, blank on every other row. An ordinary export has no such column.
+* **Import:** a number in `version_stock` (zero or more; a decimal comma in semicolon files) **sets** that version's stock to that number. The difference is booked as one stock adjustment (reason "csv import") for that version. A blank cell, or a file without the column, leaves stock alone. A file exported with the column and imported unchanged changes nothing.
+* **Refused, in the row:** a value that is not a number or is below zero; a value on a row with no version; a value for an item that does not keep stock per version yet (switch it on for the item first, so its current stock is shared out knowingly). A version created by the same file can be given its first stock if its item already keeps stock per version.
+* **Preview** shows these as `update` rows and counts them in `stockChanged`; it writes nothing. An abort (one bad row) books no stock at all.
+* **Undo:** the stock adjustments carry the import's id, so "undo last import" puts each version back with a reversing adjustment (and says how many: `stockRestored`). It is refused, with the reason, if that version's stock has moved since the import (a sale, a delivery, a count), because putting it back would undo that. Moves on other versions do not block it. An import that changed only stock can be undone too. The reversal is valued at the item's current average cost.
+* **Permissions and audit:** as for the rest of the file (`products.manage`); the import and undo audit lines say how many versions had stock set or put back.
+
 ## Limits
 
-* Stock quantities, recipes, option groups and option values are not in this file.
+* Stock quantities (other than the optional per-version column above), recipes, option groups and option values are not in this file.
 * A variant shares the item's stock; its cost is stored but reports use the item's cost.
 * Files over 12 MB (about 45,000 items with variants) are refused; split them. See `scripts/bench-catalog.mjs` for timings.
