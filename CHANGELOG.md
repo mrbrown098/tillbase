@@ -4,7 +4,24 @@ All notable changes to Tillbase are listed here, newest first. The format follow
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-19
+
+The catalogue release: sizes, options and deals at the till, loading a whole menu from a spreadsheet, refunds, and a safety copy before every update. Existing shop data is upgraded automatically (database migrations 10 to 22); a checked copy is made first.
+
 ### Added
+- **Sizes, options and deals at the till.** Items with sizes, extras or deal choices open a selection sheet that shows the rules ("Required, choose 1", "Optional, up to 2"), sold-out choices, and the price. Plain items still add with one tap. Every price comes from the same pricing code that checks the sale, so the till and the receipt cannot disagree. The item list is searchable (name, barcode, SKU), has group chips, and stays fast with thousands of items.
+- **Load a whole menu from a spreadsheet.** Menu and stock has a Catalogue import: download the template, choose your file, see a preview (what will be added, updated or skipped, and any problem rows with the row number and column), then import. A copy of your data is taken first, and the last import can be undone. Export the catalogue the same way.
+- **Groups and sizes.** Menu and stock has a Groups and sizes screen for groups and subgroups, items (how they are sold, sold out, archive, restore, duplicate) and sizes with their own prices and barcodes.
+- **Refunds.** From a sale, choose the items and quantities, a reason and the method, confirm, and print a slip. Stock goes back, cash refunds come out of the open shift, and every refund is recorded. There is a list of recent refunds.
+- **Safety copy before an update.** Before a newer version upgrades your data, Tillbase saves a checked copy first and keeps the newest three. If it cannot, it says so in plain words and lets you close the program or continue.
+- **The shop's own calendar.** "Today", report periods, dates on screen and the dates in exported files follow the shop's time zone and the day cut-off you chose, not the computer's clock. With a 4 a.m. cut-off, a sale at 1 a.m. belongs to the previous day.
+
+### Behind the scenes (not yet visible in screens)
+- Stock per size, stock for deals, and options that use up ingredients, with receiving supplier orders by size. The catalogue spreadsheet can carry per-size stock.
+- A read-only owner phone view served by the shop computer (off by default, paired phones, no cloud, no tracking), with an optional mode for use behind your own secure tunnel, and a simple phone page. **It cannot be switched on from a settings screen yet**, so do not rely on it in this version.
+- A first-run setup script, a private menu import script that keeps a customer's menu out of the code, a till speed check, and a full-day rehearsal used to test releases.
+
+### Added (reports)
 - **Reports** (the Money tab, owners only): Today, Yesterday, This week (Monday to today), This month or any dates. Sales, cost of goods, gross and net profit with every step of the calculation shown, payment methods, best sellers and slow movers, stock value and low stock, expenses by category, supplier and customer balances, and staff and shift performance. Charts for sales and gross profit over time, busy hours, payment methods, expenses, best sellers and stock. Everything comes from your own records; where a cost is missing or wages are estimated, the screen and the printout say so.
 - **A4 reports**: Daily and monthly sales, profit and loss, expenses, stock, product performance, staff and shifts, and customer and supplier statements. Preview them, **Print** (opens the A4 PDF in your PDF viewer) or **Save as PDF**. Each has the shop name and logo, the dates, when it was made, and "Powered by Tillbase" with the page number on every page.
 - Real-app check `scripts/e2e-reports.mjs` (also in CI): compares the sales figure on screen with the database, makes every report as a PDF and checks A4 size and the footer on each page.
