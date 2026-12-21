@@ -32,3 +32,22 @@ describe("phone view settings model", () => {
     expect(phoneAddress("  ", 9000)).toBe("http://192.168.1.20:9000");
   });
 });
+
+import { parseTunnel, statusLine } from "../renderer/src/owner-view-model";
+
+describe("tunnel form and status words", () => {
+  it("accepts an empty host as 'off' and checks the limits", () => {
+    expect(parseTunnel("", "8", "120")).toEqual({ host: null, sessionHours: 8, idleMinutes: 120 });
+    expect(parseTunnel(" shop.example.com ", "72", "0")).toEqual({ host: "shop.example.com", sessionHours: 72, idleMinutes: 0 });
+    expect("error" in parseTunnel("", "0", "0")).toBe(true);
+    expect("error" in parseTunnel("", "73", "0")).toBe(true);
+    expect("error" in parseTunnel("", "8", "4")).toBe(true);
+    expect("error" in parseTunnel("", "8", "1441")).toBe(true);
+    expect("error" in parseTunnel("", "x", "0")).toBe(true);
+  });
+  it("says what is happening in plain words", () => {
+    expect(statusLine({ enabled: false }).tone).toBe("off");
+    expect(statusLine({ enabled: true, listening: true }).tone).toBe("good");
+    expect(statusLine({ enabled: true, listening: false, problem: "Port 8787 is in use" })).toEqual({ text: "On, but it could not start: Port 8787 is in use", tone: "bad" });
+  });
+});

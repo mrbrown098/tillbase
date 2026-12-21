@@ -1418,4 +1418,9 @@ tr.inactive td {
 .ov-removed { color: var(--muted); }
 .ov .btn { min-height: 44px; }
 .ov summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
-.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.ov-status { margin: 0; font-weight: 600; }
+.ov-status.ov-good { color: var(--good, #1a7f37); }
+.ov-status.ov-bad { color: var(--bad, #b42318); }
+.ov-urls { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.ov-urls code { overflow-wrap: anywhere; }
+.ov-steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 4px; }

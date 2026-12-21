@@ -3,7 +3,7 @@ import type { OwnerViewDevice, OwnerViewStatus } from "../../shared/api";
 import { api } from "./api";
 import { useApp } from "./context";
 import { formatDateTime } from "./format";
-import { countdown, parsePort, phoneAddress, splitDevices } from "./owner-view-model";
+import { countdown, parsePort, parseTunnel, phoneAddress, splitDevices, statusLine } from "./owner-view-model";
 
 const plain = (raw: string) => raw.replace(/^Error invoking remote method '[^']*': /, "").replace(/^Error: /, "");
 
@@ -18,6 +18,10 @@ export function OwnerViewSettings() {
   const [lan, setLan] = useState(false);
   const [portText, setPortText] = useState("8787");
   const [host, setHost] = useState("");
+  const [tunnelHost, setTunnelHost] = useState("");
+  const [hoursText, setHoursText] = useState("8");
+  const [idleText, setIdleText] = useState("0");
+  const [tunnelError, setTunnelError] = useState("");
   const [error, setError] = useState("");
   const [netError, setNetError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -32,6 +36,9 @@ export function OwnerViewSettings() {
     if (!keepForm || !loaded.current) {
       setLan(s.lan);
       setPortText(String(s.port));
+      setTunnelHost(s.tunnelHost ?? "");
+      setHoursText(String(s.sessionHours));
+      setIdleText(String(s.idleMinutes));
     }
     loaded.current = true;
   }, []);
@@ -99,6 +106,7 @@ export function OwnerViewSettings() {
   }
 
   const { active, removed } = splitDevices(status.devices);
+  const line = statusLine(status);
   const left = code ? countdown(code.expiresAt, now) : null;
   const networkChanged = lan !== status.lan || portText.trim() !== String(status.port);
 
@@ -127,6 +135,24 @@ export function OwnerViewSettings() {
       }
     });
 
+  const tunnelChanged =
+    tunnelHost.trim() !== (status.tunnelHost ?? "") || hoursText.trim() !== String(status.sessionHours) || idleText.trim() !== String(status.idleMinutes);
+  const saveTunnel = () =>
+    run(async () => {
+      setTunnelError("");
+      const t = parseTunnel(tunnelHost, hoursText, idleText);
+      if ("error" in t) {
+        setTunnelError(t.error);
+        return;
+      }
+      try {
+        apply(await api.setOwnerViewTunnel(t.host, t.sessionHours, t.idleMinutes));
+        toast(t.host ? "Outside access settings saved" : "Saved. Outside access is off");
+      } catch (e) {
+        setTunnelError(plain((e as Error).message));
+      }
+    });
+
   const makeCode = () =>
     run(async () => {
       const r = await api.createOwnerPairing();
@@ -149,7 +175,7 @@ export function OwnerViewSettings() {
       </div>
       <p className="muted">
         See today's sales, the day close, your best sellers and what is running low on your phone. It only shows numbers: nobody can
-        sell, refund or change anything from it. It works on your shop's own WiFi, and nothing is sent to the internet.
+        sell, refund or change anything from it. By default it works only on your shop's own WiFi, and nothing is sent to the internet.
       </p>
 
       {error && <p className="form-error" role="alert">{error}</p>}
@@ -181,6 +207,20 @@ export function OwnerViewSettings() {
             <button className="btn" onClick={() => setConfirmOff(false)}>Keep it on</button>
           </div>
         )}
+      </div>
+
+      <div className="panel ov-card" data-testid="ov-status">
+        <h2>Status</h2>
+        <p className={`ov-status ov-${line.tone}`} role="status">{line.text}</p>
+        {status.enabled && status.listening && (status.urls?.length ?? 0) > 0 && (
+          <>
+            <p>Type one of these addresses in the phone's browser:</p>
+            <ul className="ov-urls" aria-label="Addresses for the phone">
+              {status.urls!.map((u) => <li key={u}><code>{u}</code></li>)}
+            </ul>
+          </>
+        )}
+        {status.enabled && status.tunnelHost && <p className="muted small">Outside the shop: <code>https://{status.tunnelHost}</code></p>}
       </div>
 
       <div className="panel ov-card">
@@ -251,7 +291,11 @@ export function OwnerViewSettings() {
 
       <div className="panel ov-card">
         <h2>3. Connect a phone</h2>
-        <p>Make a code, then type it on the phone's page. A code works once and lasts 5 minutes.</p>
+        <ol className="ov-steps">
+          <li>Make sure the phone is on the same WiFi as this computer (or use your outside address, below).</li>
+          <li>Open the phone's browser and type the address shown under Status.</li>
+          <li>Press "Make a code" here, then type the code on the phone. A code works once and lasts 5 minutes.</li>
+        </ol>
         <button className="btn btn-primary" disabled={busy || !status.enabled} onClick={() => void makeCode()}>Make a code</button>
         {!status.enabled && <p className="muted small">Switch the phone view on first.</p>}
         {code && (
@@ -266,6 +310,29 @@ export function OwnerViewSettings() {
             )}
           </div>
         )}
+      </div>
+
+      <div className="panel ov-card" data-testid="ov-tunnel">
+        <h2>Open it from outside the shop (optional)</h2>
+        <p className="muted">
+          Only if you already have your own private tunnel, such as a Cloudflare Tunnel or Tailscale, pointing at this computer. Type its
+          web name below. Leave it empty to keep the phone view inside the shop.
+        </p>
+        <label className="ov-field">
+          <span>Tunnel web name</span>
+          <input className="input" value={tunnelHost} onChange={(e) => setTunnelHost(e.target.value)} placeholder="for example shop.example.com" autoComplete="off" spellCheck={false} />
+        </label>
+        <label className="ov-field">
+          <span>Stay signed in for (hours, 1 to 72)</span>
+          <input className="input" inputMode="numeric" value={hoursText} onChange={(e) => setHoursText(e.target.value)} />
+        </label>
+        <label className="ov-field">
+          <span>Sign out an unused phone after (minutes; 0 means never, otherwise 5 to 1440)</span>
+          <input className="input" inputMode="numeric" value={idleText} onChange={(e) => setIdleText(e.target.value)} />
+        </label>
+        <p className="muted small">The phone signs in again by itself when time runs out. With a tunnel on, each phone locks itself out after wrong codes, and the page only opens over https.</p>
+        {tunnelError && <p className="form-error" role="alert">{tunnelError}</p>}
+        <button className="btn btn-primary" disabled={busy || !tunnelChanged} onClick={() => void saveTunnel()}>Save outside access settings</button>
       </div>
 
       <div className="panel ov-card">

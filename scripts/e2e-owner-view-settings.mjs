@@ -68,7 +68,10 @@ if (seed.status !== 0) {
 }
 
 
-const env = { ...process.env, TILLBASE_DB: dbFile };
+// The real phone page: build the portal and let the app's own server serve it, as an installed app does from resources/portal.
+const portalBuild = spawnSync(process.execPath, [join(root, "packages", "portal", "build.mjs")], { encoding: "utf8" });
+if (portalBuild.status !== 0) { process.stderr.write(portalBuild.stderr ?? ""); console.error("Could not build the portal."); process.exit(1); }
+const env = { ...process.env, TILLBASE_DB: dbFile, TILLBASE_PORTAL_DIR: join(root, "packages", "portal", "dist") };
 delete env.ELECTRON_RUN_AS_NODE;
 delete env.VITE_DEV_SERVER_URL;
 const launchArgs = ["."];
@@ -139,8 +142,56 @@ try {
   let page1 = null;
   for (let i = 0; i < 30 && !page1; i++) { page1 = await fetch(`http://127.0.0.1:${port}/`).catch(() => null); if (!page1) await new Promise((r) => setTimeout(r, 200)); }
   assert.ok(page1 && page1.status === 200, "the phone page answers on the chosen port");
+  assert.match(await page1.text(), /Tillbase/, "the app's own server serves the built portal page");
+  assert.ok((await fetch(`http://127.0.0.1:${port}/app.js`)).status === 200, "the portal's files are served too");
   await page.getByText(new RegExp(`http://[^ ]+:${port}`)).first().waitFor();
   log(`network: port ${port}, shop WiFi, the page answers`);
+
+
+  // ---- status, a port already in use, and the outside-access (tunnel) settings ---------------------------------------------------------
+  const status = page.getByTestId("ov-status");
+  await status.getByText("On and ready for phones.").waitFor();
+  await status.getByRole("list", { name: "Addresses for the phone" }).locator("code", { hasText: `:${port}` }).first().waitFor();
+  const taken = await freePort();
+  const blocker = net.createServer();
+  await new Promise((ok) => blocker.listen(taken, "0.0.0.0", ok));
+  await portBox.fill(String(taken));
+  await page.getByRole("button", { name: "Save network settings" }).click();
+  await status.getByText(/could not start/).waitFor();
+  await shot("5-problem-1366x768");
+  await new Promise((ok) => blocker.close(ok));
+  await portBox.fill(String(port));
+  await page.getByRole("button", { name: "Save network settings" }).click();
+  await status.getByText("On and ready for phones.").waitFor();
+  log("status shows the address, and a port that is already used is explained");
+
+  const tunnelBox = page.getByTestId("ov-tunnel");
+  await tunnelBox.getByLabel("Tunnel web name").fill("192.168.1.5");
+  await tunnelBox.getByRole("button", { name: "Save outside access settings" }).click();
+  await tunnelBox.getByRole("alert").waitFor(); // the backend refuses an IP address, in its own words
+  await tunnelBox.getByLabel("Tunnel web name").fill("https://Shop.Example.com/");
+  await tunnelBox.getByLabel(/Stay signed in for/).fill("100");
+  await tunnelBox.getByRole("button", { name: "Save outside access settings" }).click();
+  await tunnelBox.getByText(/from 1 to 72/).waitFor();
+  await tunnelBox.getByLabel(/Stay signed in for/).fill("12");
+  await tunnelBox.getByLabel(/Sign out an unused phone/).fill("30");
+  await tunnelBox.getByRole("button", { name: "Save outside access settings" }).click();
+  await page.getByText("Outside access settings saved").waitFor();
+  assert.equal(one("SELECT tunnel_host FROM owner_view_config WHERE id = 1"), "shop.example.com");
+  await tunnelBox.getByLabel("Tunnel web name").waitFor();
+  assert.equal(await tunnelBox.getByLabel("Tunnel web name").inputValue(), "shop.example.com", "the cleaned name is shown back");
+  await status.getByText("https://shop.example.com").waitFor();
+  const viaTunnel = (proto, host = "shop.example.com") => fetch(`http://127.0.0.1:${port}/`, { headers: { "X-Forwarded-For": "203.0.113.5", "X-Forwarded-Host": host, "X-Forwarded-Proto": proto } });
+  assert.equal((await viaTunnel("https")).status, 200, "the real server answers as the tunnel host over https");
+  assert.equal((await viaTunnel("http")).status, 403, "...and refuses plain http while a tunnel is set");
+  assert.equal((await viaTunnel("https", "other.example.com")).status, 421, "...and any other host name");
+  await shot("6-tunnel-1366x768");
+  await tunnelBox.getByLabel("Tunnel web name").fill("");
+  await tunnelBox.getByRole("button", { name: "Save outside access settings" }).click();
+  await page.getByText("Saved. Outside access is off").waitFor();
+  assert.equal(one("SELECT tunnel_host FROM owner_view_config WHERE id = 1"), null);
+  assert.equal((await fetch(`http://127.0.0.1:${port}/`)).status, 200, "with the tunnel off the shop page answers again");
+  log("tunnel settings: checked, saved, enforced by the real server, and switched off");
 
   // ---- a code, its countdown, and a real phone pairing with it ----------------------------------------------------------------------
   await page.getByRole("button", { name: "Make a code" }).click();
