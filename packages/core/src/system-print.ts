@@ -91,7 +91,10 @@ public static class TillbaseRaw {
 export function describeSystemPrintError(name: string, r: RunResult): string {
   if (r.error?.code === "ENOENT") return "This computer has no print service available to send the receipt. Use a network printer, or the print window.";
   const text = `${r.stderr}`;
-  if (/NOPRINTER:/.test(text) || /(destination|printer).*(unknown|not (found|exist))/i.test(text)) {
+  const lower = text.toLowerCase();
+  const names = lower.includes("destination") || lower.includes("printer");
+  const missing = lower.includes("unknown") || lower.includes("not found") || lower.includes("not exist");
+  if (text.includes("NOPRINTER:") || (names && missing)) {
     return `Could not find a printer called "${name}" on this computer. Open the printer settings and choose it again.`;
   }
   if (/REJECTED:|WRITE:/.test(text) || /not accepting|rejected/i.test(text)) {
