@@ -6,6 +6,8 @@
 //   node scripts/first-run-setup.mjs                       asks for everything it needs
 //   node scripts/first-run-setup.mjs --db "D:\\Shop\\tillbase.sqlite" --owner "Owner A" --timezone Asia/Karachi --cutoff 4 --printer 192.168.1.50
 //   node scripts/first-run-setup.mjs --printer-only --db <file> --printer 192.168.1.50:9100 --paper 80
+//   node scripts/first-run-setup.mjs --list-printers                        names of the printers installed on this computer
+//   node scripts/first-run-setup.mjs --printer-only --db <file> --system-printer "POS-80" --drawer    USB printer, with the cash drawer
 //
 // Options (all optional; missing ones are asked for when run in a terminal):
 //   --db <file>         The database file. Default: the file the installed app uses (see below). TILLBASE_DB also works.
@@ -15,6 +17,12 @@
 //   --timezone <zone>   An IANA zone such as Asia/Karachi. Default: this computer's.
 //   --cutoff <0-8>      Hour the trading day starts (a shop open past midnight uses 4, for example). Default 0 = midnight.
 //   --printer <host[:port]>  Network receipt printer (port 9100 if left out). Saved, then a test page is printed.
+//   --system-printer <name>  A printer installed on this computer (a USB printer, with no network). The name exactly as --list-printers or
+//                       the Windows printer list shows it. Saved, then a test page is sent through the print queue as raw ESC/POS
+//                       (see docs/printing.md). Use this OR --printer, not both.
+//   --list-printers     Print the names of the installed printers and stop.
+//   --drawer            Also pulse the cash drawer with the test page, and save "open the drawer on cash sales".
+//   --drawer-pin <2|5>  The printer connector the drawer is wired to. Default 2 (nearly every drawer).
 //   --paper <58|80>     Paper width in mm. Default 80.
 //   --printer-only      Only save the printer and print the test page (the database must already exist).
 //   --yes               Do not ask for confirmation.
@@ -36,6 +44,14 @@ export function defaultDatabasePath(env = process.env, platform = process.platfo
   if (platform === "win32") return join(env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "Tillbase", "tillbase.sqlite");
   if (platform === "darwin") return join(homedir(), "Library", "Application Support", "Tillbase", "tillbase.sqlite");
   return join(env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "Tillbase", "tillbase.sqlite");
+}
+
+/** The name of an installed printer, as typed: not empty, no control characters, not absurdly long. */
+export function checkSystemName(name) {
+  const n = String(name ?? "").trim();
+  // eslint-disable-next-line no-control-regex
+  if (!n || n.length > 200 || /[\u0000-\u001f]/.test(n)) throw new Error("That printer name does not look right. Use --list-printers and copy the name exactly");
+  return n;
 }
 
 /** "192.168.1.50", "192.168.1.50:9100" or "printer.local" -> { host, port }. Throws a plain message otherwise. */
@@ -64,8 +80,8 @@ export function sendToPrinter(host, port, bytes, timeoutMs = 3000) {
  * The setup itself, with the core package and the printer sender passed in so it can be tested.
  * Returns { steps: [{ name, ok, message }], code }. Throws only for a problem that stops everything before anything is written.
  */
-export async function runSetup(core, o, send = sendToPrinter) {
-  const { openDatabase, UserService, BusinessProfileService, SettingsService, PrinterConfigService, receiptJob, withTillbaseFooter, paperForWidth, PAPER_CHARS } = core;
+export async function runSetup(core, o, send = sendToPrinter, sendSystem = core.sendToSystemPrinter) {
+  const { openDatabase, UserService, BusinessProfileService, SettingsService, PrinterConfigService, printerTestJob } = core;
   const steps = [];
   const step = (name, ok, message) => steps.push({ name, ok, message });
   const db = openDatabase(o.db);
@@ -79,7 +95,9 @@ export async function runSetup(core, o, send = sendToPrinter) {
       if (!/^\d{4,8}$/.test(o.pin ?? "")) throw new Error("The PIN must be 4 to 8 digits");
       if (!Number.isInteger(o.cutoff) || o.cutoff < 0 || o.cutoff > 8) throw new Error("The new day can start between midnight (0) and 8 in the morning");
       if (o.timezone) { try { new Intl.DateTimeFormat("en-US", { timeZone: o.timezone }); } catch { throw new Error("That time zone is not one this computer knows. Use a name like Asia/Karachi"); } }
+      if (o.printer && o.systemPrinter) throw new Error("Give either --printer (network) or --system-printer (installed on this computer), not both");
       if (o.printer) parsePrinter(o.printer);
+      if (o.systemPrinter) checkSystemName(o.systemPrinter);
       db.transaction(() => {
         users.create({ name: o.ownerName.trim(), pin: o.pin, role: "owner" });
         profile.save({ type: o.type, ...(o.timezone ? { timezone: o.timezone } : {}), dayCutoffHour: o.cutoff });
@@ -92,16 +110,28 @@ export async function runSetup(core, o, send = sendToPrinter) {
     } else {
       step("database", true, `Using the existing database: ${o.db}`);
     }
-    if (o.printer) {
-      const { host, port } = parsePrinter(o.printer);
-      new PrinterConfigService(db).set({ transport: "network", host, port });
+    if (o.printer && o.systemPrinter) throw new Error("Give either --printer (network) or --system-printer (installed on this computer), not both");
+    const drawer = o.drawer ? { openDrawer: true, drawerPin: o.drawerPin === 5 ? 5 : 2 } : {};
+    if (o.systemPrinter) {
+      const name = checkSystemName(o.systemPrinter);
+      new PrinterConfigService(db).set({ transport: "system", systemName: name, ...drawer });
       const paper = o.paper === 58 ? 58 : 80;
-      const chars = PAPER_CHARS[paper];
       const shop = new SettingsService(db).get().storeName;
-      const rule = "-".repeat(chars);
-      const text = withTillbaseFooter([shop.slice(0, chars), rule, "Printer test", `Paper: ${paper} mm (${chars} characters)`, "1234567890".repeat(5).slice(0, chars), rule, "If you can read this, printing works."].join("\n"));
+      const job = printerTestJob(shop, { paper, openDrawer: !!o.drawer, drawerPin: o.drawerPin === 5 ? 5 : 2 });
       try {
-        await send(host, port, receiptJob(text, { paper }));
+        await sendSystem(name, job);
+        step("printer", true, `Printer "${name}" saved and a test page was sent${o.drawer ? " with a pulse for the cash drawer" : ""}. Check that it came out and is readable${o.drawer ? " and that the drawer opened" : ""}.`);
+      } catch (e) {
+        step("printer", false, `Printer "${name}" saved, but the test page did not print: ${e.message} Run again with --printer-only when it is ready.`);
+      }
+    } else if (o.printer) {
+      const { host, port } = parsePrinter(o.printer);
+      new PrinterConfigService(db).set({ transport: "network", host, port, ...drawer });
+      const paper = o.paper === 58 ? 58 : 80;
+      const shop = new SettingsService(db).get().storeName;
+      const job = printerTestJob(shop, { paper, openDrawer: !!o.drawer, drawerPin: o.drawerPin === 5 ? 5 : 2 });
+      try {
+        await send(host, port, job);
         step("printer", true, `Printer saved (${host}:${port}) and a test page was sent. Check that it came out and is readable.`);
       } catch (e) {
         step("printer", false, `Printer saved (${host}:${port}), but the test page did not print: ${e.message} Run again with --printer-only when it is ready.`);
@@ -118,11 +148,13 @@ export async function runSetup(core, o, send = sendToPrinter) {
 // ---- command line ---------------------------------------------------------
 function parseArgs(argv) {
   const out = { yes: false, printerOnly: false };
-  const takes = { "--db": "db", "--owner": "ownerName", "--shop": "shop", "--type": "type", "--timezone": "timezone", "--cutoff": "cutoff", "--printer": "printer", "--paper": "paper" };
+  const takes = { "--db": "db", "--owner": "ownerName", "--shop": "shop", "--type": "type", "--timezone": "timezone", "--cutoff": "cutoff", "--printer": "printer", "--system-printer": "systemPrinter", "--drawer-pin": "drawerPin", "--paper": "paper" };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--yes") out.yes = true;
     else if (a === "--printer-only") out.printerOnly = true;
+    else if (a === "--drawer") out.drawer = true;
+    else if (a === "--list-printers") out.listPrinters = true;
     else if (a === "--pin" || a === "--owner-pin") throw new Error("The PIN cannot be given on the command line. Type it when asked, or set TILLBASE_OWNER_PIN.");
     else if (takes[a]) { if (argv[i + 1] === undefined) throw new Error(`${a} needs a value`); out[takes[a]] = argv[++i]; }
     else throw new Error(`Unknown option ${a}. See the top of scripts/first-run-setup.mjs for the options.`);
@@ -141,10 +173,17 @@ function ask(rl, question, { hidden = false } = {}) {
   });
 }
 
+const say0 = (t) => console.log(t);
+
 async function main() {
   const a = parseArgs(process.argv.slice(2));
   const root = resolve(fileURLToPath(import.meta.url), "..", "..");
   const core = await import(pathToFileURL(resolve(root, "packages/core/dist/index.js")).href);
+  if (a.listPrinters) {
+    const names = await core.listInstalledPrinters();
+    say0(names.length ? names.join("\n") : "No installed printers were found (or this computer's print service could not be read). Check the printer is plugged in and shows in the system's printer list.");
+    return 0;
+  }
   const tty = process.stdin.isTTY && process.stdout.isTTY;
   const rl = tty ? createInterface({ input: process.stdin, output: process.stdout, terminal: true }) : null;
   const say = (t) => console.log(t);
@@ -168,7 +207,11 @@ async function main() {
       } else throw new Error("No terminal to ask for the PIN. Set TILLBASE_OWNER_PIN for an unattended run.");
     }
     o.printer = a.printer ?? (rl && !a.printerOnly ? (await ask(rl, "Receipt printer address, like 192.168.1.50 (Enter to skip): ")).trim() : "");
-    if (a.printerOnly && !o.printer) throw new Error("--printer-only needs --printer <address>");
+    o.systemPrinter = a.systemPrinter ?? (rl && !a.printerOnly && !o.printer ? (await ask(rl, "Or the name of a USB/installed printer, as in --list-printers (Enter to skip): ")).trim() : "");
+    if (a.printerOnly && !o.printer && !o.systemPrinter) throw new Error("--printer-only needs --printer <address> or --system-printer <name>");
+    o.drawer = a.drawer === true;
+    o.drawerPin = a.drawerPin === undefined ? 2 : Number(a.drawerPin);
+    if (o.drawerPin !== 2 && o.drawerPin !== 5) throw new Error("--drawer-pin must be 2 or 5");
     o.paper = Number(a.paper ?? 80);
     if (rl && !a.yes) {
       say(`\nAbout to ${a.printerOnly ? "save the printer on" : "set up"}: ${o.db}`);

@@ -59,7 +59,9 @@ Follow in order. Tick each line. If something does not match, stop and ask; do n
 - [ ] Shop name, currency and tax settings are right. Compare one price on the screen with the paper menu.
 
 ### C. Printer test
-- [ ] Press the printer test (in Settings, or with `--printer <address>` in the setup script). A page must come out, with the shop name, readable and not cut off at the sides.
+- [ ] **USB printer on a Windows laptop (no network):** follow `docs/printing.md`. Run `node scripts/first-run-setup.mjs --list-printers`, copy the printer's name exactly, then `--printer-only --system-printer "<name>" --drawer`. (A network printer: `--printer <address>` instead.)
+- [ ] Press the printer test (in Settings, or with the setup command above). A page must come out, with the shop name, readable and not cut off at the sides. If it prints strange symbols, change the printer's driver to "Generic / Text Only" (see the printing guide).
+- [ ] **Cash drawer:** the drawer's cable is in the printer. Press "Open drawer": it must click open. If it does not, try pin 5, then a longer pulse (printing guide). Ring a cash sale and a card sale: only the cash sale may open it.
 - [ ] Ring one cheap item and print its receipt. Check the total, tax and the change on paper.
 - [ ] Switch the printer off and ring another sale. **Note what the till does** (it should still let you sell; write down what message it shows). Switch the printer on and reprint the receipt. If the sale cannot be completed without the printer, tell the helper before opening.
 

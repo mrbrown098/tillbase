@@ -10,7 +10,7 @@ import { BusinessProfileService, CatalogCsvService, PrinterConfigService, UserSe
 // The two scripts are plain files (scripts/*.mjs); they take the core package as an argument, so they run on the source here.
 const repo = resolve(fileURLToPath(import.meta.url), "..", "..", "..", "..");
 const setup = (await import(/* @vite-ignore */ join(repo, "scripts", "first-run-setup.mjs"))) as {
-  runSetup: (c: unknown, o: Record<string, unknown>, send?: (h: string, p: number, b: Uint8Array) => Promise<void>) => Promise<{ steps: { name: string; ok: boolean; message: string }[]; code: number }>;
+  runSetup: (c: unknown, o: Record<string, unknown>, send?: (h: string, p: number, b: Uint8Array) => Promise<void>, sendSystem?: (n: string, b: Uint8Array) => Promise<void>) => Promise<{ steps: { name: string; ok: boolean; message: string }[]; code: number }>;
   parsePrinter: (t: string) => { host: string; port: number };
   defaultDatabasePath: (env: Record<string, string>, platform: string) => string;
   sendToPrinter: (h: string, p: number, b: Uint8Array, t?: number) => Promise<void>;
@@ -163,5 +163,40 @@ describe("the repository keeps customer data out", () => {
   it("ignores the private-data folders and files", () => {
     const ig = readFileSync(join(repo, ".gitignore"), "utf8");
     for (const p of ["/private/", "*.private.csv", "/ShopData/", "*.sqlite"]) expect(ig).toContain(p);
+  });
+
+  it("--system-printer saves an installed (USB) printer and sends the same test page through the print queue, with a drawer pulse if asked", async () => {
+    const db = join(tmp(), "t.sqlite");
+    let sent: { name: string; bytes: Uint8Array } | null = null;
+    let network = 0;
+    const r = await setup.runSetup(core, { ...base(db), systemPrinter: "POS-80", drawer: true, drawerPin: 5 }, async () => { network++; }, async (name, bytes) => { sent = { name, bytes }; });
+    expect(r.code).toBe(0);
+    expect(network).toBe(0);
+    expect(r.steps.find((x) => x.name === "printer")!.message).toMatch(/Printer "POS-80" saved .* pulse for the cash drawer/);
+    expect(sent!.name).toBe("POS-80");
+    expect([...sent!.bytes]).toEqual([...core.printerTestJob("Shop A", { paper: 80, openDrawer: true, drawerPin: 5 })]);
+    const d = openDatabase(db);
+    expect(new PrinterConfigService(d).get()).toMatchObject({ transport: "system", systemName: "POS-80", openDrawer: true, drawerPin: 5 });
+    d.close();
+  });
+  it("--system-printer: a failing print gives exit code 3 but keeps the setup; a bad or doubled printer stops before anything is written", async () => {
+    const db = join(tmp(), "t.sqlite");
+    const bad = await setup.runSetup(core, { ...base(db), systemPrinter: "POS-80" }, async () => undefined, async () => { throw new Error('Could not find a printer called "POS-80" on this computer.'); });
+    expect(bad.code).toBe(3);
+    expect(bad.steps.find((x) => x.name === "printer")).toMatchObject({ ok: false });
+    const db2 = join(tmp(), "t2.sqlite");
+    await expect(setup.runSetup(core, { ...base(db2), systemPrinter: "A", printer: "192.168.1.5" })).rejects.toThrow(/either --printer .* or --system-printer/);
+    await expect(setup.runSetup(core, { ...base(db2), systemPrinter: "bad\u0007name" })).rejects.toThrow(/does not look right/);
+    const d = openDatabase(db2);
+    expect(new UserService(d).count()).toBe(0); // nothing half-written
+    d.close();
+  });
+  it("--printer-only with --system-printer tests an existing shop's printer without touching the owner", async () => {
+    const db = join(tmp(), "t.sqlite");
+    await setup.runSetup(core, base(db));
+    let n = 0;
+    const r = await setup.runSetup(core, { db, printerOnly: true, systemPrinter: "POS-58", paper: 58 }, async () => undefined, async (_name, bytes) => { n++; expect(Buffer.from(bytes).toString("latin1")).toContain("Paper: 58 mm"); });
+    expect(r.code).toBe(0);
+    expect(n).toBe(1);
   });
 });

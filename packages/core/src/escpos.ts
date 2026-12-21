@@ -187,6 +187,10 @@ export interface JobOptions {
   logo?: Raster | null;
   /** Pop the cash drawer open (when the printer has one plugged in). */
   openDrawer?: boolean;
+  /** Which printer pin the drawer is wired to: 2 (almost all) or 5. Default 2. */
+  drawerPin?: 2 | 5;
+  /** How long the pulse lasts, in milliseconds (20 to 500). Default 50. */
+  drawerPulseMs?: number;
   /** Cut the paper afterwards. Default true. */
   cut?: boolean;
   /** Blank lines before the cut so the text clears the cutter. Default 4. */
@@ -206,7 +210,7 @@ const isRule = (line: string) => /^-{5,}$/.test(line);
 
 function job(text: string, opts: JobOptions, layout: Layout): Uint8Array {
   const out: number[] = [...cmd.init, ...cmd.codePage437];
-  if (opts.openDrawer) out.push(...cmd.drawerKick);
+  if (opts.openDrawer) out.push(...drawerKickBytes(opts.drawerPin, opts.drawerPulseMs));
   if (opts.logo) {
     out.push(...cmd.alignCenter, ...rasterCommands(opts.logo), LF, ...cmd.alignLeft);
   }
@@ -253,7 +257,18 @@ export function reportJob(text: string, opts: JobOptions): Uint8Array {
   return job(text, opts, { headingLines: 1, centerFooter: true });
 }
 
+/**
+ * ESC p m t1 t2: pulse the drawer connector. `m` is 0 for pin 2 and 1 for pin 5; the pulse is on for t1 x 2 ms and the
+ * printer then waits t2 x 2 ms before it accepts another (250 = 500 ms, so two quick sales cannot double-fire it).
+ * Out-of-range values fall back to the usual 50 ms on pin 2, which is what drawers are wired for.
+ */
+export function drawerKickBytes(pin: number = 2, pulseMs: number = 50): number[] {
+  const m = pin === 5 ? 1 : 0;
+  const t1 = Number.isInteger(pulseMs) && pulseMs >= 20 && pulseMs <= 500 ? Math.round(pulseMs / 2) : 25;
+  return [ESC, 0x70, m, t1, 0xfa];
+}
+
 /** Only open the cash drawer. */
-export function drawerKickJob(): Uint8Array {
-  return Uint8Array.from([...cmd.init, ...cmd.drawerKick]);
+export function drawerKickJob(opts: { pin?: number; pulseMs?: number } = {}): Uint8Array {
+  return Uint8Array.from([...cmd.init, ...drawerKickBytes(opts.pin, opts.pulseMs)]);
 }

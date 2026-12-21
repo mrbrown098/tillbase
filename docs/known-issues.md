@@ -17,7 +17,8 @@ Things found while building the owner phone view, stock per version, the benchma
 
 - **Stock per version:** moving stock between versions is two adjustments; the catalogue CSV carries per-version stock only in its optional `version_stock` column; items with recipes cannot keep stock per version.
 - **Phone view:** plain HTTP (no TLS of its own), read only, one process (the server stops when the app closes).
-- **First-run script:** network (TCP 9100) printers only; the hidden PIN prompt relies on an undocumented readline internal.
+- **First-run script:** network (`--printer`) and installed/USB (`--system-printer`) printers; the hidden PIN prompt relies on an undocumented readline internal.
+- **USB printing on Windows:** the raw-spooler script and the drawer pulse are tested with a stand-in print service, not on a real Windows machine and printer. The app's printer settings screen (`PrinterSettings.tsx`) does not yet offer the installed-printer choice, the drawer pin or the pulse length (the API has them: `setPrinter`, `listSystemPrinters`); until then use the setup script.
 - **Private menu script:** makes no backup before `--apply` (the app's own import does).
 - **Benchmark:** one machine, one run, cash payments only; compare runs on the same machine.
 
