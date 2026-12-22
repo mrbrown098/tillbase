@@ -19,4 +19,4 @@ Still missing: a list of past days that were closed (a screen can pick any date 
 Still missing: CSV export of the trail; a list of people for a "who" filter (use `listStaff` or the `userName` already on each entry); a total count (page until fewer than `limit` come back).
 
 ## Reports
-`reportCentre(from, to)`, `reportHtml(request)`, `printReport(request)`, `saveReportPdf(request)`, `profitAndLoss(from, to)` and `exportAccounting(from, to)` already exist. Still missing: scheduled or emailed reports; per-version (variant) sales report in the report centre (variant stock is available from `variantStock` and the owner view, not as a printable report); a saved "favourite reports" list.
+`reportCentre(from, to)`, `reportHtml(request)`, `printReport(request)`, `saveReportPdf(request)`, `profitAndLoss(from, to)` and `exportAccounting(from, to)` already exist. Still missing: scheduled or emailed reports; per-version (variant) sales report in the report centre (variant stock is available from `getVariantStock` and the owner view, not as a printable report); a saved "favourite reports" list.
