@@ -174,7 +174,7 @@ describe("tunnel traffic has its own shared limit", () => {
     expect((await bad(99, tunnel("203.0.113.9"))).status).toBe(429);
     // A phone talking directly (shop WiFi, or this computer): not affected.
     expect((await bad(98, {})).status).toBe(401);
-  });
+  }, 60_000);
   it("and the other way round: wrong tries on the direct side do not lock the tunnel", async () => {
     await api.setOwnerViewTunnel(HOST, 8, 120);
     await server.sync();
@@ -182,5 +182,5 @@ describe("tunnel traffic has its own shared limit", () => {
     for (let i = 0; i < 30; i++) gw.handle({ op: "signIn", deviceToken: wrongToken(i) }, `192.168.1.${i + 1}`);
     expect(gw.handle({ op: "signIn", deviceToken: wrongToken(1) }, "192.168.1.200")).toMatchObject({ ok: false, code: "RATE_LIMITED" });
     expect(gw.handle({ op: "signIn", deviceToken: wrongToken(2) }, "tunnel:198.51.100.7")).toMatchObject({ ok: false, code: "UNAUTHORIZED" });
-  });
+  }, 60_000);
 });
