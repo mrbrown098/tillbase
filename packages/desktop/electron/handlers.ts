@@ -66,6 +66,7 @@ import {
   type Db,
   type JobOptions,
   type ImportResult,
+  formatDayClose,
   type Permission,
   type Sale,
   type User,
@@ -1465,6 +1466,20 @@ export function createHandlers(
     async dayCloseReport(date) {
       const user = authorize("reports.view");
       return dayClose.report(date, { includeProfit: can(user.role, "finance.view") });
+    },
+
+    async printDayClose(date) {
+      const user = authorize("reports.view");
+      const report = dayClose.report(date, { includeProfit: can(user.role, "finance.view") });
+      const s = settings.get();
+      return sendJob(
+        (o) => statementJob(formatDayClose(report, { storeName: s.storeName, currency: s.currency, locale: s.locale, width: o.chars }), o),
+        { logo: true },
+      );
+    },
+    async auditActions() {
+      authorize("audit.view");
+      return audit.actions();
     },
 
     async profitAndLoss(from, to) {
