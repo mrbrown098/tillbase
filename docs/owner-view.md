@@ -93,7 +93,7 @@ To stop: stop the `cloudflared` service on the computer and clear the Tunnel box
 - Remove old phones in *Settings, Phone view*, and turn **Phone view** off when you do not need it.
 - A phone is signed out after the number of hours you choose (default 8) and after being unused for a while (default 2 hours). It signs in again by itself using its key, so this does not bother you. Lower the numbers if you share the phone.
 - A lost phone: remove it in *Settings, Phone view* straight away. It stops working immediately.
-- Anyone guessing can still make the phone view refuse new sign-ins for a few minutes after many wrong tries from many places; they cannot get in by guessing. Phones already signed in keep working.
+- Anyone guessing at the tunnel address can make the tunnel refuse new sign-ins for a few minutes after many wrong tries from many places; they cannot get in by guessing, and phones on the shop's WiFi are not affected. Phones already signed in keep working.
 
 ---
 
@@ -146,7 +146,7 @@ Replies are `{ok:true,data}` or `{ok:false, code, message, retryAfterSec?}`. Sta
 ### Known limits
 - Plain HTTP. TLS is not built in; use a trusted WiFi or a tunnel that adds it.
 - Tunnel mode trusts the forwarded headers of anything that connects from this computer. A program on the same computer could therefore pick its own address; it already sits behind the owner's login to the machine, so this is accepted. Use a tunnel program that runs on this computer, not a proxy on another machine.
-- The 30-failures limit across all phones is still shared: a stranger who guesses can block new sign-ins for 5 minutes (phones already signed in keep working).
+- The 30-failures limit across all phones is kept in two separate groups: traffic that came through the tunnel (`tunnel:<phone address>` keys) and everything else (the shop's WiFi and this computer). Someone guessing at the public tunnel address can pause new sign-ins and pairing **through the tunnel** for 5 minutes, but cannot touch the phones on the shop's WiFi, and wrong tries on the WiFi side do not touch the tunnel. Phones already signed in keep working in both cases.
 - Read only. No writes, customer data, profit or cost, push notifications or remote revocation from the phone.
 - Amounts are minor units; the page shows them with two decimals plus the currency code. A currency that does not use two decimals (such as JPY) would be shown wrongly, as everywhere else in the app today.
 - The server stops when the app closes. There is no background service.
