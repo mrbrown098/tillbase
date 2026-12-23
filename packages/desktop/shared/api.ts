@@ -1,5 +1,6 @@
 import type {
   OwnerViewStatus,
+  DataCheckResult,
   VariantStockView,
   AvailabilityRule,
   AvailabilityRuleInput,
@@ -589,6 +590,7 @@ export type {
   AvailabilityRule, AvailabilityRuleInput, AvailabilityTarget, OwnerViewStatus, VariantStockView, OwnerViewDevice, OwnerViewRequest, OwnerViewResult, SalesTodayView, DayCloseView, TopItemsView, QuoteComponent, Bundle, BundleSlot, BundleChoice, BundleInput, BundleSlotInput, BundleChoiceInput, SaleItemComponent,
   PosCatalog, PosCategory, PosItem, PosBundle, PosBundleSlot, PosBundleChoice, PosOptionGroup, PosOptionValue, PosVariant,
   CatalogCsvAction, CatalogCsvIssue, CatalogCsvResult, CatalogCsvRow, CatalogImportBatch, CatalogUndoResult,
+  DataCheckResult,
 } from "@tillbase/core";
 
 /** The choices on the catalogue import screen. */
@@ -907,6 +909,8 @@ export interface TillbaseApi {
   /** Save the five accountant CSV files for a date range into a folder the person picks. Null if they cancel. */
   exportAccounting(from: string, to: string): Promise<{ folder: string; names: string[] } | null>;
   backupNow(): Promise<string>;
+  /** Read-only health check of the shop's data, in plain words. Owner only (settings.manage). Audited. */
+  checkMyData(): Promise<DataCheckResult>;
 
   // Sponsor line and "is there a newer Tillbase?". Neither sends anything about the shop.
   sponsorBanner(): Promise<AdView | null>;
@@ -1036,7 +1040,7 @@ export const channels: (keyof TillbaseApi)[] = [
   "roster","clockIn","clockOut","attendance","addShiftRecord","removeShiftRecord",
   "listEmployees","createEmployee","updateEmployee","giveAdvance",
   "payrollPreview","runPayroll","payPayslip","payslips",
-  "profitAndLoss","backupNow",
+  "profitAndLoss","backupNow","checkMyData",
   "sponsorBanner","openSponsor","appVersion","checkForUpdate","openDownloadPage",
   "backupStatus","chooseBackupFolder","clearBackupFolder","restoreBackup",
   "exportAccounting",

@@ -52,6 +52,7 @@ import {
   UserService,
   can,
   drawerKickJob,
+  printerTestJob,
   formatKitchenTicket,
   formatRefundReceipt,
   withTillbaseFooter,
@@ -67,6 +68,7 @@ import {
   type JobOptions,
   type ImportResult,
   formatDayClose,
+  checkMyData,
   type Permission,
   type Sale,
   type User,
@@ -368,7 +370,7 @@ export function createHandlers(
       const s = settings.get();
       const paper = paperForWidth(s.receiptWidth);
       const logo = opts.logo ? await logoRaster(s.businessLogo, paper, hooks.printing?.decodeLogo) : null;
-      const bytes = build({ paper, logo, openDrawer: !!opts.drawer && cfg.openDrawer, chars: PAPER_CHARS[paper] });
+      const bytes = build({ paper, logo, openDrawer: !!opts.drawer && cfg.openDrawer, drawerPin: cfg.drawerPin, drawerPulseMs: cfg.drawerPulseMs, chars: PAPER_CHARS[paper] });
       await deliver(cfg, bytes);
       return { status: "printed" };
     } catch (e) {
@@ -1519,6 +1521,18 @@ export function createHandlers(
       if (!hooks.backup) throw new Error("Backups are not available here");
       return hooks.backup();
     },
+    async checkMyData() {
+      const user = authorize("settings.manage");
+      const result = checkMyData(db, now);
+      const problems = result.findings.filter((f) => f.severity === "problem").length;
+      note(user, {
+        action: "data.check",
+        entity: "database",
+        summary: result.ok ? "Checked the data: healthy" : `Checked the data: ${problems} problem(s)`,
+        detail: { ok: result.ok, findings: result.findings.map((f) => ({ code: f.code, count: f.count })) },
+      });
+      return result;
+    },
     async backupStatus() {
       authorize("settings.manage");
       return needBackups().status();
@@ -1716,21 +1730,14 @@ export function createHandlers(
     async printTestPage(openDrawer) {
       authorize("settings.manage");
       const s = settings.get();
-      return sendJob(
-        (o) => {
-          const rule = "-".repeat(o.chars);
-          const text = withTillbaseFooter([s.storeName.slice(0, o.chars), rule, "Printer test", `Paper: ${o.paper} mm (${o.chars} characters)`, "1234567890".repeat(5).slice(0, o.chars), rule, "If you can read this, printing works."].join("\n"));
-          return receiptJob(text, { ...o, openDrawer: !!openDrawer });
-        },
-        { logo: true },
-      );
+      return sendJob((o) => printerTestJob(s.storeName, { ...o, openDrawer: !!openDrawer }), { logo: true });
     },
     async openCashDrawer() {
       authorize("cash.movement");
       const cfg = printerConfig.get();
       if (!isSet(cfg)) return { status: "no_printer" };
       try {
-        await deliver(cfg, drawerKickJob());
+        await deliver(cfg, drawerKickJob({ pin: cfg.drawerPin, pulseMs: cfg.drawerPulseMs }));
         return { status: "printed" };
       } catch (e) {
         return { status: "failed", message: e instanceof Error && e.message ? e.message : "The receipt printer did not answer." };
