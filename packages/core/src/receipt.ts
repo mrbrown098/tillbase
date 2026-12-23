@@ -5,6 +5,7 @@ import type { Statement } from "./customers.js";
 import type { Sale } from "./sales.js";
 import type { KitchenTicket } from "./orders.js";
 import type { Refund } from "./refunds.js";
+import type { DayCloseReport } from "./day-close.js";
 
 export interface ReceiptOptions {
   storeName: string;
@@ -245,4 +246,66 @@ export function formatKitchenTicket(t: KitchenTicket, opts: { width?: number } =
     rule,
     TILLBASE_FOOTER,
   ].join("\n");
+}
+
+/**
+ * The end-of-day report as a slip: what was sold, taken off, received by method, and the cash count of each shift.
+ * `width` is 32 for 58mm paper and 48 for 80mm paper. The profit lines appear only when the report carries them
+ * (the caller leaves them out for staff who may not see profit).
+ */
+export function formatDayClose(r: DayCloseReport, opts: ReceiptOptions & { printedAt?: string }): string {
+  const width = opts.width ?? 32;
+  const money = (m: number) => formatMoney(m, opts.currency, opts.locale);
+  const line = "-".repeat(width);
+  const out: string[] = [];
+  out.push(opts.storeName.slice(0, width));
+  out.push("DAY CLOSE");
+  out.push(line);
+  out.push(`Day:     ${r.date}`);
+  out.push(`Printed: ${localStamp(opts.printedAt ?? new Date().toISOString())}`);
+  out.push(line);
+  out.push(row("Sales", String(r.salesCount), width));
+  out.push(row("Gross sales", money(r.grossSalesMinor), width));
+  if (r.discountsMinor > 0) out.push(row("Discounts", `-${money(r.discountsMinor)}`, width));
+  if (r.taxMinor > 0) out.push(row("Tax included", money(r.taxMinor), width));
+  out.push(row("Billed", money(r.billedMinor), width));
+  if (r.voidCount > 0) out.push(row(`Voided (${r.voidCount})`, `-${money(r.voidedMinor)}`, width));
+  if (r.earlierSaleVoids.count > 0) out.push(row(`Earlier voids (${r.earlierSaleVoids.count})`, `-${money(r.earlierSaleVoids.amountMinor)}`, width));
+  if (r.refundCount > 0) out.push(row(`Refunds (${r.refundCount})`, `-${money(r.refundedMinor)}`, width));
+  out.push(row("NET TAKINGS", money(r.netTakingsMinor), width));
+  out.push(line);
+  out.push("Received");
+  for (const [k, label] of [["cash", "Cash"], ["card", "Card"], ["bank_transfer", "Bank transfer"], ["other", "Other"]] as const) {
+    if (r.receivedByMethod[k] !== 0) out.push(row(`  ${label}`, money(r.receivedByMethod[k]), width));
+  }
+  if (r.onAccountMinor !== 0) out.push(row("  On account", money(r.onAccountMinor), width));
+  out.push(line);
+  out.push("Cash drawer");
+  out.push(row("  Opening", money(r.cash.openingMinor), width));
+  out.push(row("  Cash sales", money(r.cash.salesMinor), width));
+  out.push(row("  Cash in", money(r.cash.inMinor), width));
+  out.push(row("  Cash out", `-${money(r.cash.outMinor)}`, width));
+  out.push(row("  Expected", money(r.cash.expectedMinor), width));
+  if (r.cash.countedMinor !== null) {
+    out.push(row("  Counted", money(r.cash.countedMinor), width));
+    out.push(row("  Difference", money(r.cash.varianceMinor ?? 0), width));
+  } else {
+    out.push("  Not counted yet");
+  }
+  for (const sh of r.shifts) {
+    out.push(`${sh.userName} (${sh.status})`.slice(0, width));
+  }
+  if (r.profit) {
+    out.push(line);
+    out.push(row("Cost of goods", money(r.profit.cogsMinor), width));
+    out.push(row("Gross profit", money(r.profit.grossProfitMinor), width));
+    if (r.profit.costMissing) out.push(...wrapLine("Some items have no cost, so profit is understated.", width, ""));
+  }
+  if (r.warnings.length > 0) {
+    out.push(line);
+    for (const w of r.warnings) out.push(...wrapLine(`! ${w}`, width, "  "));
+  }
+  out.push(line);
+  out.push(TILLBASE_FOOTER);
+  return out.join("\n");
 }

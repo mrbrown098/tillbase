@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  DayCloseService, ProductService, RefundService, SaleService, ShiftService, UserService, openDatabase, type Db,
+  DayCloseService, formatDayClose, ProductService, RefundService, SaleService, ShiftService, UserService, openDatabase, type Db,
 } from "../src/index.js";
 
 let db: Db;
@@ -160,5 +160,28 @@ describe("day-close report", () => {
     }
     expect(() => dayClose.report("10/03/2026")).toThrow();
     expect(() => dayClose.report("2026-02-30")).toThrow();
+  });
+});
+
+describe("day-close slip", () => {
+  it("prints the figures within the paper width, with no profit unless the report has it", () => {
+    const sh = shifts.open(userId, 50_000).id;
+    at(10, 10);
+    sell(sh, cash(12_000));
+    sell(sh, [{ method: "card", amountMinor: 11_000 }]);
+    at(10, 22);
+    shifts.close(sh, 60_500);
+    const r = dayClose.report(D1);
+    for (const width of [32, 48]) {
+      const text = formatDayClose(r, { storeName: "Shop A", currency: "USD", locale: "en-US", width, printedAt: "2026-03-10T17:00:00.000Z" });
+      expect(text.split("\n").every((l) => l.length <= width)).toBe(true);
+      expect(text).toContain("DAY CLOSE");
+      expect(text).toContain("NET TAKINGS");
+      expect(text).toContain("Counted");
+      expect(text).not.toContain("Gross profit");
+    }
+    const withProfit = formatDayClose({ ...r, profit: { cogsMinor: 100, grossProfitMinor: 200, costMissing: true } }, { storeName: "Shop A", currency: "USD", locale: "en-US" });
+    expect(withProfit).toContain("Gross profit");
+    expect(withProfit).toContain("no cost");
   });
 });

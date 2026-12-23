@@ -107,6 +107,16 @@ describe("backups screen API", () => {
   });
 });
 
+describe("day-close print and audit filter list", () => {
+  it("prints the day close without a printer set and lists audit actions for the owner only", async () => {
+    const r = await api.printDayClose("2026-03-10");
+    expect(r.status).toBe("no_printer");
+    expect(Array.isArray(await api.auditActions())).toBe(true);
+    await asRole("D-cashier", "cashier");
+    await expect(api.auditActions()).rejects.toThrow(/permission/);
+  });
+});
+
 describe("check my data API", () => {
   it("is owner-only", async () => {
     for (const role of ["manager", "cashier"] as const) {

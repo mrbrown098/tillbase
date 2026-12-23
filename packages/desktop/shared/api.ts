@@ -722,6 +722,10 @@ export interface TillbaseApi {
   listAudit(query?: AuditQuery): Promise<AuditEntry[]>;
   /** Everything for one business day, computed in the core. Profit is null unless the user has `finance.view`. Needs `reports.view`. */
   dayCloseReport(date: string): Promise<DayCloseReport>;
+  /** Prints the day-close slip on the receipt printer (profit lines only for people who may see profit). */
+  printDayClose(date: string): Promise<PrintResult>;
+  /** Every kind of action in the audit log, for a filter list. Needs audit.view. */
+  auditActions(): Promise<string[]>;
 
   // ---- Catalogue: categories, option groups, variants, templates, price tools ----
   // Reading needs a signed-in user (the till needs variants and options to sell). Every change needs `products.manage`
@@ -1007,7 +1011,7 @@ export const channels: (keyof TillbaseApi)[] = [
   "recentSales",
   "receiptText",
   "refundReceiptText",
-  "voidSale","refundSale","refundableSale","recentRefunds","listAudit","dayCloseReport",
+  "voidSale","refundSale","refundableSale","recentRefunds","listAudit","dayCloseReport","printDayClose","auditActions",
   "listCatalogCategories","saveCatalogCategory","setCatalogCategoryActive","listOptionGroups","saveOptionGroup","setOptionGroupActive",
   "setItemOptionGroups","setCategoryOptionGroups","getItemCatalog","saveItemCatalog","archiveItem","restoreItem","duplicateItem","listVariants",
   "saveVariant","setVariantActive","listItemTemplates","saveItemTemplate","setItemTemplateActive","previewBulkPrice","applyBulkPrice","previewPriceGrid","applyPriceGrid","catalogCsvTemplate","exportCatalogCsv","previewCatalogCsv","importCatalogCsv","lastCatalogImport","undoCatalogImport",
