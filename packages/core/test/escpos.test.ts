@@ -189,3 +189,18 @@ describe("logo to black and white dots", () => {
     expect(rasterFromRgba({ width: 4, height: 4, data: new Uint8Array(3) }, 58)).toBeNull();
   });
 });
+
+describe("the cash drawer pulse", () => {
+  const hx = (b: ArrayLike<number>) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join(" ");
+  it("takes the pin and the pulse length, and falls back to the usual 50 ms on pin 2 for anything odd", async () => {
+    const { drawerKickBytes } = await import("../src/index.js");
+    expect(hx(drawerKickBytes())).toBe("1b 70 00 19 fa");
+    expect(hx(drawerKickBytes(5, 100))).toBe("1b 70 01 32 fa");
+    expect(hx(drawerKickBytes(2, 20))).toBe("1b 70 00 0a fa");
+    expect(hx(drawerKickBytes(2, 500))).toBe("1b 70 00 fa fa");
+    for (const bad of [0, 19, 501, 1.5, Number.NaN]) expect(hx(drawerKickBytes(2, bad))).toBe("1b 70 00 19 fa");
+    expect(hx(drawerKickBytes(7))).toBe("1b 70 00 19 fa");
+    expect(hx(drawerKickJob({ pin: 5, pulseMs: 60 }))).toBe("1b 40 1b 70 01 1e fa");
+    expect(hx(receiptJob("A", { paper: 80, openDrawer: true, drawerPin: 5, cut: false, feedLines: 0 }))).toContain("1b 70 01 19 fa");
+  });
+});
