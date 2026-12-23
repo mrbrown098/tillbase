@@ -18,7 +18,9 @@ import { dayEndISO, dayStartISO, localDate } from "./dates.js";
  *   swaps it for a device credential, which it keeps. The database keeps only a salted scrypt hash of the secret.
  * - Sessions: the phone signs in with its credential and gets a short-lived session token (8 hours, memory only,
  *   gone when the app restarts or the device or the feature is switched off).
- * - Rate limits on every unauthenticated step, per client and overall. Every step is audited.
+ * - Rate limits on every unauthenticated step, per client and overall. The overall limit is kept apart for traffic that came through the
+ *   owner's tunnel ("tunnel:..." client keys) and for everything else, so someone hammering the public tunnel address cannot lock the phones
+ *   on the shop's own WiFi out. Every step is audited.
  * - Reads only: the gateway calls no method that writes anything except its own pairing, device and audit rows.
  *   It never returns customer names, staff PINs, cost or profit.
  */
@@ -280,13 +282,16 @@ export class OwnerViewGateway {
     }
   }
 
+  /** Which shared limit a client counts against: the tunnel's, or the shop's own network and this computer. */
+  private group = (key: string): "tunnel" | "direct" => (key.startsWith("tunnel:") ? "tunnel" : "direct");
+
   private limited(key: string): OwnerViewResult | null {
-    const w = Math.max(this.perClient.wait(key), this.overall.wait("all"));
+    const w = Math.max(this.perClient.wait(key), this.overall.wait(this.group(key)));
     return w > 0 ? { ok: false, code: "RATE_LIMITED", message: `Too many tries. Wait ${w} seconds`, retryAfterSec: w } : null;
   }
   private failed(key: string, action: string, why: string): void {
     this.perClient.fail(key);
-    this.overall.fail("all");
+    this.overall.fail(this.group(key));
     // One audit line a minute per client, so someone guessing cannot fill the log.
     const t = this.now();
     if (t - (this.lastDeniedNote.get(key) ?? 0) >= DENIED_AUDIT_EVERY_MS) {
