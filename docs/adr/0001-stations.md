@@ -69,7 +69,7 @@ Transport security is stated honestly (see DEPLOYMENT-MODES.md "Security explana
 
 - Stations treat the connection as unreliable. Every request has a timeout and a clear message ("Cannot reach the shop computer. Check that it is on and on the same WiFi").
 - A **kitchen board** keeps showing the last list it received, marked "not updating", and refreshes itself the moment the server answers again. It never invents or drops a ticket on its own.
-- Live updates use **Server-Sent Events** with **polling as the fallback**. Both read the same cursor (a counter of changes). After any gap the station asks "what changed since cursor N?" and, if that is too old, reloads the whole board. No update is lost and none is applied twice, because a status change is "set to X" (idempotent) and the cursor only moves forward.
+- Live updates use **Server-Sent Events** with **polling as the fallback**. Both read the same cursor (a counter of changes). After any gap the station asks "has anything changed since cursor N?" (a cheap call) and then reloads the board, which is small. There is no replay of individual events, so nothing can be missed or applied twice. No update is lost and none is applied twice, because a status change is "set to X" (idempotent) and the cursor only moves forward.
 - A station that is told its token was removed goes back to the pairing screen.
 
 ### 2.6 Conflicts

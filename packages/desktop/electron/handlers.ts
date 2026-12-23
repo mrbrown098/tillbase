@@ -13,6 +13,8 @@ import {
   AvailabilityService,
   OwnerViewService,
   StationService,
+  KitchenFeed,
+  type StationServerStatus,
   type OwnerViewStatus,
   VariantStockService,
   rulesFor,
@@ -116,6 +118,9 @@ export function createHandlers(
     /** Called after the owner changes the phone view settings, so the listener can start, stop or move. */
     ownerViewChanged?: () => void | Promise<void>;
     /** Where the phone view is really listening now, and why it could not start, if that is so. */
+    /** Called after the owner changes the station settings, so the listener can start, stop or move. */
+    stationsChanged?: () => void | Promise<void>;
+    stationServerState?: () => { listening: { host: string; port: number } | null; problem: string | null };
     ownerViewState?: () => { listening: { host: string; port: number } | null; problem: string | null };
     /** Sponsor line and update check, supplied by the Electron main process (tests pass fakes). */
     ads?: { current: () => Promise<AdView | null>; open: (id: string) => Promise<void> };
@@ -153,6 +158,11 @@ export function createHandlers(
   const availability = new AvailabilityService(db);
   const ownerView = new OwnerViewService(db, now);
   const stations = new StationService(db, now);
+  const feed = new KitchenFeed(db, () => new Date(now()));
+  const stationStatus = (): StationServerStatus => {
+    const state = hooks.stationServerState?.();
+    return { ...stations.config(), stations: stations.list(), ...(state ? { listening: state.listening !== null, address: state.listening ? `${state.listening.host}:${state.listening.port}` : null, problem: state.problem } : {}) };
+  };
   /** The settings status plus what the app knows about the listener: is it up, why not, and what to type on the phone. */
   const ownerViewStatus = (): OwnerViewStatus => {
     const st = ownerView.status();
@@ -593,6 +603,37 @@ export function createHandlers(
         const before = stations.get(stationId);
         const after = stations.rename(stationId, name);
         note(user, { action: "station.rename", entity: "station", entityId: stationId, summary: `Renamed station ${before?.name} to ${after.name}` });
+        return after;
+      })();
+    },
+    async getStationServer() {
+      authorize("settings.manage");
+      return stationStatus();
+    },
+    async setStationServer(input) {
+      const user = authorize("settings.manage");
+      if (!input || typeof input !== "object") throw new Error("Not a valid request");
+      db.transaction(() => {
+        const before = stations.config();
+        if (input.port === ownerView.network().port) throw new Error("The phone view already uses that port. Choose a different one");
+        const after = stations.setConfig({ enabled: input.enabled === true, port: input.port, lan: input.lan === true, tunnelHost: input.tunnelHost });
+        if (JSON.stringify(before) !== JSON.stringify(after)) {
+          note(user, { action: "station.settings", entity: "station", summary: `Stations: ${after.enabled ? "on" : "off"}, port ${after.port}, ${after.lan ? "other devices on the shop's WiFi may connect" : "this computer only"}${after.tunnelHost ? `, tunnel ${after.tunnelHost}` : ""}`, detail: { before, after } });
+        }
+      })();
+      await hooks.stationsChanged?.();
+      return stationStatus();
+    },
+    async setStationCategories(stationId, categoryIds) {
+      const user = authorize("settings.manage");
+      if (!Array.isArray(categoryIds)) throw new Error("Choose the categories as a list");
+      return db.transaction(() => {
+        const station = stations.get(stationId);
+        if (!station) throw new Error("Station not found");
+        if (station.kind !== "kitchen" && station.kind !== "bar") throw new Error("Only kitchen and bar screens can be limited to categories");
+        feed.setCategories(stationId, categoryIds);
+        const after = stations.get(stationId)!;
+        note(user, { action: "station.categories", entity: "station", entityId: stationId, summary: `${station.name} now shows ${after.categoryIds.length ? `${after.categoryIds.length} categor${after.categoryIds.length === 1 ? "y" : "ies"}` : "everything"}`, detail: { categoryIds: after.categoryIds } });
         return after;
       })();
     },

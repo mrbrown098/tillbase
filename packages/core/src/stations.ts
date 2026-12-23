@@ -3,6 +3,7 @@ import type { Db } from "./db.js";
 import { DUMMY_SALT, same, slow } from "./device-auth.js";
 import { permissionsOf, type Permission } from "./permissions.js";
 import type { Role } from "./permissions.js";
+import { normalizeTunnelHost } from "./owner-view.js";
 
 /**
  * Stations (ADR 0001): screens that connect to this computer, which is the only writer of the database.
@@ -63,6 +64,8 @@ export interface Station {
   pairedAt: string | null;
   lastSeenAt: string | null;
   screens: string[];
+  /** Kitchen and bar: the categories this screen handles. Empty means everything. */
+  categoryIds: string[];
 }
 
 const CODE_TTL_MS = 5 * 60_000;
@@ -77,7 +80,7 @@ export class StationService {
 
   private iso(): string { return new Date(this.now()).toISOString(); }
   private toStation(r: Row): Station {
-    return { id: r.id, name: r.name, kind: r.kind, status: r.secret_hash ? "paired" : "waiting", createdAt: r.created_at, pairedAt: r.paired_at, lastSeenAt: r.last_seen_at, screens: stationScreens(r.kind) };
+    return { id: r.id, name: r.name, kind: r.kind, status: r.secret_hash ? "paired" : "waiting", createdAt: r.created_at, pairedAt: r.paired_at, lastSeenAt: r.last_seen_at, screens: stationScreens(r.kind), categoryIds: (this.db.prepare("SELECT category_id FROM station_categories WHERE station_id = ? ORDER BY category_id").all(r.id) as { category_id: string }[]).map((c) => c.category_id) };
   }
 
   /** Stations the owner has added (not removed), then the owner's paired phones, listed together. */
@@ -86,7 +89,7 @@ export class StationService {
     const phones = this.db.prepare("SELECT id, name, created_at, last_used_at FROM owner_view_devices WHERE revoked_at IS NULL ORDER BY created_at").all() as { id: string; name: string; created_at: string; last_used_at: string | null }[];
     return [
       ...rows.map((r) => this.toStation(r)),
-      ...phones.map((p): Station => ({ id: p.id, name: p.name, kind: "owner_phone", status: "paired", createdAt: p.created_at, pairedAt: p.created_at, lastSeenAt: p.last_used_at, screens: stationScreens("owner_phone") })),
+      ...phones.map((p): Station => ({ id: p.id, name: p.name, kind: "owner_phone", status: "paired", createdAt: p.created_at, pairedAt: p.created_at, lastSeenAt: p.last_used_at, screens: stationScreens("owner_phone"), categoryIds: [] })),
     ];
   }
 
@@ -181,13 +184,24 @@ export class StationService {
     return this.toStation(row);
   }
 
-  config(): { enabled: boolean; port: number; lan: boolean } {
-    const r = this.db.prepare("SELECT enabled, port, lan FROM station_config WHERE id = 1").get() as { enabled: number; port: number; lan: number };
-    return { enabled: r.enabled === 1, port: r.port, lan: r.lan === 1 };
+  /** Changes whenever a station is paired again or removed, so a gateway can tell its sessions are out of date. Not the secret itself. */
+  stamp(id: string): string | null {
+    const r = this.db.prepare("SELECT secret_salt FROM stations WHERE id = ? AND removed_at IS NULL AND secret_hash IS NOT NULL").get(id) as { secret_salt: string } | undefined;
+    return r?.secret_salt ?? null;
   }
-  setConfig(c: { enabled: boolean; port: number; lan: boolean }): { enabled: boolean; port: number; lan: boolean } {
+
+  config(): StationServerConfig {
+    const r = this.db.prepare("SELECT enabled, port, lan, tunnel_host FROM station_config WHERE id = 1").get() as { enabled: number; port: number; lan: number; tunnel_host: string | null };
+    return { enabled: r.enabled === 1, port: r.port, lan: r.lan === 1, tunnelHost: r.tunnel_host };
+  }
+  setConfig(c: { enabled: boolean; port: number; lan: boolean; tunnelHost?: string | null }): StationServerConfig {
     if (!Number.isInteger(c.port) || c.port < 1024 || c.port > 65535) throw new Error("The port must be a number from 1024 to 65535");
-    this.db.prepare("UPDATE station_config SET enabled = ?, port = ?, lan = ?, updated_at = ? WHERE id = 1").run(c.enabled ? 1 : 0, c.port, c.lan ? 1 : 0, this.iso());
+    const host = c.tunnelHost === undefined ? this.config().tunnelHost : c.tunnelHost === null || String(c.tunnelHost).trim() === "" ? null : normalizeTunnelHost(c.tunnelHost);
+    this.db.prepare("UPDATE station_config SET enabled = ?, port = ?, lan = ?, tunnel_host = ?, updated_at = ? WHERE id = 1").run(c.enabled ? 1 : 0, c.port, c.lan ? 1 : 0, host, this.iso());
     return this.config();
   }
 }
+
+export interface StationServerConfig { enabled: boolean; port: number; lan: boolean; tunnelHost: string | null }
+/** The switches plus what the app knows about the listener (filled in by the app, not the database). */
+export interface StationServerStatus extends StationServerConfig { listening?: boolean; address?: string | null; problem?: string | null; stations: Station[] }
