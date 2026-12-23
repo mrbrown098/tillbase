@@ -14,9 +14,12 @@ The catalogue release: sizes, options and deals at the till, loading a whole men
 - **Groups and sizes.** Menu and stock has a Groups and sizes screen for groups and subgroups, items (how they are sold, sold out, archive, restore, duplicate) and sizes with their own prices and barcodes.
 - **Refunds.** From a sale, choose the items and quantities, a reason and the method, confirm, and print a slip. Stock goes back, cash refunds come out of the open shift, and every refund is recorded. There is a list of recent refunds.
 - **Safety copy before an update.** Before a newer version upgrades your data, Tillbase saves a checked copy first and keeps the newest three. If it cannot, it says so in plain words and lets you close the program or continue.
+- **Day close and audit log.** A Day close screen shows the day's sales, refunds, net takings, money by method and the cash drawer (exact, short or over), with the shifts and anything to check; move to earlier days. Profit shows only to people who may see it. The owner also gets an Audit log of who did what, with filters. Cashiers see neither.
 - **The shop's own calendar.** "Today", report periods, dates on screen and the dates in exported files follow the shop's time zone and the day cut-off you chose, not the computer's clock. With a 4 a.m. cut-off, a sale at 1 a.m. belongs to the previous day.
 
 ### Behind the scenes (not yet visible in screens)
+- Printing to an installed Windows printer with no network (raw receipt commands), cash drawer settings, and a printer test. **There is no screen to choose it yet**; use the first-run setup script (`--list-printers`, `--system-printer`).
+- A "check my data" test for your database (and stricter write safety), a print-the-day-close function, and a Business Packs design document (retail and pharmacy plans; design only).
 - Stock per size, stock for deals, and options that use up ingredients, with receiving supplier orders by size. The catalogue spreadsheet can carry per-size stock.
 - A read-only owner phone view served by the shop computer (off by default, paired phones, no cloud, no tracking), with an optional mode for use behind your own secure tunnel, and a simple phone page. **It cannot be switched on from a settings screen yet**, so do not rely on it in this version.
 - A first-run setup script, a private menu import script that keeps a customer's menu out of the code, a till speed check, and a full-day rehearsal used to test releases.
