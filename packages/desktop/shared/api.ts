@@ -1,5 +1,7 @@
 import type {
   OwnerViewStatus,
+  Station,
+  StationKind,
   DataCheckResult,
   VariantStockView,
   AvailabilityRule,
@@ -587,7 +589,7 @@ export type QuoteErrorCode = (typeof QUOTE_ERROR_CODES)[number];
 export type {
   BulkPriceInput, CategoryInput, GridResultRow, GridRowInput, ItemFieldsPatch, ItemTemplateInput, OptionGroupInput, OptionValueInput,
   PriceChange, PriceEditResult, PriceEditRow, PriceGridResult, VariantInput,
-  AvailabilityRule, AvailabilityRuleInput, AvailabilityTarget, OwnerViewStatus, VariantStockView, OwnerViewDevice, OwnerViewRequest, OwnerViewResult, SalesTodayView, DayCloseView, TopItemsView, QuoteComponent, Bundle, BundleSlot, BundleChoice, BundleInput, BundleSlotInput, BundleChoiceInput, SaleItemComponent,
+  Station, StationKind, StationListKind, AvailabilityRule, AvailabilityRuleInput, AvailabilityTarget, OwnerViewStatus, VariantStockView, OwnerViewDevice, OwnerViewRequest, OwnerViewResult, SalesTodayView, DayCloseView, TopItemsView, QuoteComponent, Bundle, BundleSlot, BundleChoice, BundleInput, BundleSlotInput, BundleChoiceInput, SaleItemComponent,
   PosCatalog, PosCategory, PosItem, PosBundle, PosBundleSlot, PosBundleChoice, PosOptionGroup, PosOptionValue, PosVariant,
   CatalogCsvAction, CatalogCsvIssue, CatalogCsvResult, CatalogCsvRow, CatalogImportBatch, CatalogUndoResult,
   DataCheckResult,
@@ -687,6 +689,15 @@ export interface TillbaseApi {
    */
   setOwnerViewTunnel(host: string | null, sessionHours: number, idleMinutes: number): Promise<OwnerViewStatus>;
   /** Owner only. A one-time code to type on the phone, valid 5 minutes. Needs the view to be on. Audited. */
+  /** Stations (ADR 0001): screens that connect to this computer. All owner only (settings.manage) and audited. */
+  listStations(): Promise<Station[]>;
+  /** Adds a station and makes its first pairing code, to be typed on the device within 5 minutes. */
+  addStation(input: { name: string; kind: StationKind }): Promise<{ station: Station; code: string; expiresAt: string }>;
+  /** A new code for a station (also for a paired one whose device was lost: pairing again replaces its token). */
+  newStationCode(stationId: string): Promise<{ code: string; expiresAt: string }>;
+  renameStation(stationId: string, name: string): Promise<Station>;
+  /** Removes a station (or an owner phone): it stops working at once. Returns the list that is left. */
+  removeStation(stationId: string): Promise<Station[]>;
   createOwnerPairing(): Promise<{ code: string; expiresAt: string }>;
   /** Owner only. Remove a paired phone: its credential and sessions stop working at once. Audited. */
   revokeOwnerDevice(deviceId: string): Promise<OwnerViewStatus>;
@@ -1000,7 +1011,7 @@ export const channels: (keyof TillbaseApi)[] = [
   "setOwnerView",
   "setOwnerViewNetwork",
   "setOwnerViewTunnel",
-  "createOwnerPairing",
+  "createOwnerPairing","listStations","addStation","newStationCode","renameStation","removeStation",
   "revokeOwnerDevice",
   "saveAvailabilityRules",
   "setSoldOut",

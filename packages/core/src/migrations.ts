@@ -937,6 +937,44 @@ export const migrations: Migration[] = [
       ALTER TABLE owner_view_config ADD COLUMN idle_minutes INTEGER NOT NULL DEFAULT 120 CHECK (idle_minutes = 0 OR idle_minutes BETWEEN 5 AND 1440);
     `,
   },
+  {
+    // Stations (ADR 0001): screens that connect to this computer. Additive; no station exists until the owner adds one.
+    // A station is created by the owner (name + kind), then paired once with a one-time code; only the hash of its secret is kept.
+    version: 23,
+    sql: `
+      CREATE TABLE stations (
+        id           TEXT PRIMARY KEY,
+        name         TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 60),
+        kind         TEXT NOT NULL CHECK (kind IN ('counter', 'kitchen', 'bar', 'office')),
+        secret_salt  TEXT,
+        secret_hash  TEXT,
+        created_by   TEXT NOT NULL REFERENCES users(id),
+        created_at   TEXT NOT NULL,
+        paired_at    TEXT,
+        last_seen_at TEXT,
+        removed_at   TEXT
+      );
+      CREATE UNIQUE INDEX idx_stations_name ON stations(name COLLATE NOCASE) WHERE removed_at IS NULL;
+      CREATE TABLE station_pairings (
+        id         TEXT PRIMARY KEY,
+        station_id TEXT NOT NULL REFERENCES stations(id),
+        code_salt  TEXT NOT NULL,
+        code_hash  TEXT NOT NULL,
+        created_by TEXT NOT NULL REFERENCES users(id),
+        expires_at TEXT NOT NULL,
+        used_at    TEXT,
+        fails      INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE station_config (
+        id         INTEGER PRIMARY KEY CHECK (id = 1),
+        enabled    INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+        port       INTEGER NOT NULL DEFAULT 8788 CHECK (port BETWEEN 1024 AND 65535),
+        lan        INTEGER NOT NULL DEFAULT 0 CHECK (lan IN (0, 1)),
+        updated_at TEXT
+      );
+      INSERT INTO station_config (id, enabled) VALUES (1, 0);
+    `,
+  },
 ];
 
 /** Apply any migrations that have not run yet. Safe to call on every start. */

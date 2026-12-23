@@ -12,6 +12,7 @@ import {
   BundleService,
   AvailabilityService,
   OwnerViewService,
+  StationService,
   type OwnerViewStatus,
   VariantStockService,
   rulesFor,
@@ -151,6 +152,7 @@ export function createHandlers(
   const bundles = new BundleService(db);
   const availability = new AvailabilityService(db);
   const ownerView = new OwnerViewService(db, now);
+  const stations = new StationService(db, now);
   /** The settings status plus what the app knows about the listener: is it up, why not, and what to type on the phone. */
   const ownerViewStatus = (): OwnerViewStatus => {
     const st = ownerView.status();
@@ -561,6 +563,51 @@ export function createHandlers(
         const r = ownerView.createPairing(user.id);
         note(user, { action: "ownerview.code", entity: "owner_view", summary: "Made a pairing code for the owner phone view" });
         return r;
+      })();
+    },
+    async listStations() {
+      authorize("settings.manage");
+      return stations.list();
+    },
+    async addStation(input) {
+      const user = authorize("settings.manage");
+      return db.transaction(() => {
+        const station = stations.create(input, user.id);
+        const r = stations.createPairing(station.id, user.id);
+        note(user, { action: "station.add", entity: "station", entityId: station.id, summary: `Added station ${station.name} (${station.kind})`, detail: { kind: station.kind } });
+        return { station, ...r };
+      })();
+    },
+    async newStationCode(stationId) {
+      const user = authorize("settings.manage");
+      return db.transaction(() => {
+        const s = stations.get(stationId);
+        const r = stations.createPairing(stationId, user.id);
+        note(user, { action: "station.code", entity: "station", entityId: stationId, summary: `Made a pairing code for station ${s?.name ?? stationId}` });
+        return r;
+      })();
+    },
+    async renameStation(stationId, name) {
+      const user = authorize("settings.manage");
+      return db.transaction(() => {
+        const before = stations.get(stationId);
+        const after = stations.rename(stationId, name);
+        note(user, { action: "station.rename", entity: "station", entityId: stationId, summary: `Renamed station ${before?.name} to ${after.name}` });
+        return after;
+      })();
+    },
+    async removeStation(stationId) {
+      const user = authorize("settings.manage");
+      return db.transaction(() => {
+        const phone = ownerView.devices().find((d) => d.id === stationId && !d.revokedAt);
+        if (phone) {
+          ownerView.revoke(stationId);
+          note(user, { action: "ownerview.revoke", entity: "owner_view", entityId: stationId, summary: `Removed phone: ${phone.name}` });
+        } else {
+          const s = stations.remove(stationId);
+          note(user, { action: "station.remove", entity: "station", entityId: stationId, summary: `Removed station ${s.name} (${s.kind})` });
+        }
+        return stations.list();
       })();
     },
     async revokeOwnerDevice(deviceId) {

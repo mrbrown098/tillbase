@@ -122,3 +122,9 @@ S1 to S4 give a working kitchen screen and printer routing without S5: the kitch
 - Costs: the server computer is a single point of failure for stations. The mitigation is the existing backups, the "check my data" command and a documented restore drill; a second machine is not kept in sync.
 - Risks to watch: someone on the shop WiFi guessing at pairing (limited by 5-minute codes, burn-after-5-tries, and per-address limits); plain HTTP on the LAN (stated openly, tunnel recommended outside the shop); a sleeping server laptop (documented in the go-live checklist).
 - Not claimed: this ADR makes no statement about legal, tax or regulatory requirements for any country.
+
+## 6. Addendum (implementation notes, S1)
+
+- **Station management and settings stay on the server computer.** No station kind can change settings, staff, the audit log or other stations; these abilities are not in any ceiling.
+- **One live pairing code at a time**, shared in shape and limits with the owner phone view (9 digits, 5 minutes, 5 wrong tries, slow hash). A new code replaces the previous one, so a device never has to guess which code is meant. Pairing a paired station again replaces its token.
+- Station tokens look like `tbst1.<station id>.<secret>`; owner phone credentials (`tbov1...`) are not accepted as station tokens, and the reverse.
