@@ -147,4 +147,6 @@ export {
 export { loadQuoteContext, quoteLine } from "./pricing/context.js";
 export * from "./owner-view.js";
 export * from "./pre-update-backup.js";
+
+export * from "./data-check.js";
 export * from "./system-print.js";

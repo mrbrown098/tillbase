@@ -78,6 +78,7 @@ Follow in order. Tick each line. If something does not match, stop and ask; do n
 - [ ] In the backup screen, press "Back up now". It must say it worked.
 - [ ] **Choose a second place**: a USB drive that stays plugged in, or a cloud-synced folder (Dropbox, Google Drive). Press "Back up now" again and check the file appears there.
 - [ ] Write down where the second place is. Show the owner how to restore, but do not restore on the live shop unless something is really wrong.
+- [ ] Run "check my data" (owner only, API `checkMyData`): it must say "Your data is healthy". A problem means take a backup, do not sell more than needed, and call the helper. Until the renderer has a button, the helper can run it from the developer console.
 - [ ] Every evening the owner closes the day (see H) and checks that the backup message shows no warning.
 
 - [ ] **Updating later:** install the newer version over the old one, then open Tillbase. Before it upgrades the data it saves a copy called "before update" in the backup list. Do not delete it. If the new version misbehaves, the helper can restore that copy (the backup screen, "before update") and reinstall the older version. If Tillbase says it could not make the copy, close it, free some space on the laptop, and open it again. Update at the end of a day, never in the middle of service.

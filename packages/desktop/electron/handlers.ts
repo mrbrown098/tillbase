@@ -67,6 +67,7 @@ import {
   type Db,
   type JobOptions,
   type ImportResult,
+  checkMyData,
   type Permission,
   type Sale,
   type User,
@@ -1504,6 +1505,18 @@ export function createHandlers(
       authorize("settings.manage");
       if (!hooks.backup) throw new Error("Backups are not available here");
       return hooks.backup();
+    },
+    async checkMyData() {
+      const user = authorize("settings.manage");
+      const result = checkMyData(db, now);
+      const problems = result.findings.filter((f) => f.severity === "problem").length;
+      note(user, {
+        action: "data.check",
+        entity: "database",
+        summary: result.ok ? "Checked the data: healthy" : `Checked the data: ${problems} problem(s)`,
+        detail: { ok: result.ok, findings: result.findings.map((f) => ({ code: f.code, count: f.count })) },
+      });
+      return result;
     },
     async backupStatus() {
       authorize("settings.manage");

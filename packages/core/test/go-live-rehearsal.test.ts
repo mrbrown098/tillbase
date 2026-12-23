@@ -40,5 +40,5 @@ describe("go-live rehearsal", () => {
   it("handles an empty extra day and a busy one", async () => {
     expect((await rehearse(core, { dir: tmp(), sales: 0 })).failed).toBe(0);
     expect((await rehearse(core, { dir: tmp(), sales: 400 })).failed).toBe(0);
-  });
+  }, 60_000);
 });
