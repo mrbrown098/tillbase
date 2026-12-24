@@ -975,6 +975,36 @@ export const migrations: Migration[] = [
       INSERT INTO station_config (id, enabled) VALUES (1, 0);
     `,
   },
+  {
+    // Kitchen display feed (ADR 0001): which categories a kitchen or bar station handles (none = everything), a change counter that
+    // stations follow, and a tunnel host for stations. The counter is written by triggers, so every path that changes an order
+    // (send, status, split, cancel, pay) is covered without touching the order code.
+    version: 24,
+    sql: `
+      CREATE TABLE station_categories (
+        station_id  TEXT NOT NULL REFERENCES stations(id),
+        category_id TEXT NOT NULL REFERENCES categories(id),
+        PRIMARY KEY (station_id, category_id)
+      );
+      CREATE TABLE kitchen_events (
+        seq            INTEGER PRIMARY KEY AUTOINCREMENT,
+        order_id       TEXT NOT NULL,
+        kitchen_status TEXT,
+        at             TEXT NOT NULL
+      );
+      CREATE TRIGGER trg_kitchen_events_order AFTER UPDATE OF kitchen_status, sent_at, status ON orders
+      WHEN OLD.kitchen_status IS NOT NEW.kitchen_status OR OLD.sent_at IS NOT NEW.sent_at OR OLD.status IS NOT NEW.status
+      BEGIN
+        INSERT INTO kitchen_events (order_id, kitchen_status, at) VALUES (NEW.id, NEW.kitchen_status, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+      END;
+      CREATE TRIGGER trg_kitchen_events_items AFTER UPDATE OF sent_at ON order_items
+      WHEN OLD.sent_at IS NOT NEW.sent_at
+      BEGIN
+        INSERT INTO kitchen_events (order_id, kitchen_status, at) VALUES (NEW.order_id, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+      END;
+      ALTER TABLE station_config ADD COLUMN tunnel_host TEXT;
+    `,
+  },
 ];
 
 /** Apply any migrations that have not run yet. Safe to call on every start. */

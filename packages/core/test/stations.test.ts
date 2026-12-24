@@ -114,8 +114,11 @@ describe("stations", () => {
     svc.create({ name: "Bar", kind: "bar" }, ownerId);
     expect(svc.rename(s.id, "Hot kitchen").name).toBe("Hot kitchen");
     expect(() => svc.rename(s.id, "bar")).toThrow(/already exists/);
-    expect(svc.config()).toEqual({ enabled: false, port: 8788, lan: false });
-    expect(svc.setConfig({ enabled: true, port: 9000, lan: true })).toEqual({ enabled: true, port: 9000, lan: true });
+    expect(svc.config()).toEqual({ enabled: false, port: 8788, lan: false, tunnelHost: null });
+    expect(svc.setConfig({ enabled: true, port: 9000, lan: true })).toEqual({ enabled: true, port: 9000, lan: true, tunnelHost: null });
+    expect(svc.setConfig({ enabled: true, port: 9000, lan: false, tunnelHost: "https://Shop.Example.com/" }).tunnelHost).toBe("shop.example.com");
+    expect(svc.setConfig({ enabled: true, port: 9000, lan: false }).tunnelHost).toBe("shop.example.com"); // left alone when not mentioned
+    expect(svc.setConfig({ enabled: true, port: 9000, lan: false, tunnelHost: "" }).tunnelHost).toBeNull();
     expect(() => svc.setConfig({ enabled: true, port: 80, lan: false })).toThrow(/1024/);
   });
 });
