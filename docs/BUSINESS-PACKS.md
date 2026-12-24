@@ -1,6 +1,6 @@
 # Business Packs (design)
 
-**Status: design only. Nothing in this document is built.** It describes how Retail and Pharmacy could differ from the shared engine without forking it. It makes no claim that Tillbase meets any pharmacy law, licensing rule or standard in any country, and none should be made in the app, the website or the installer. Whoever runs a pharmacy remains responsible for following their local rules; a real rollout needs review by someone qualified in those rules for the country concerned.
+**Status: design only. Nothing in this document is built.** It describes how Retail, Pharmacy and Installments could differ from the shared engine without forking it. It makes no claim that Tillbase meets any pharmacy law, licensing rule or standard in any country, and none should be made in the app, the website or the installer. Whoever runs a pharmacy remains responsible for following their local rules; a real rollout needs review by someone qualified in those rules for the country concerned.
 
 ## 1. The idea
 Tillbase is one engine. A **pack** is a bundle of (a) extra data tables, (b) a few extra rules the engine calls at defined points, (c) screens and (d) default settings. Packs are chosen in first-run setup (today: `business type`, see `business.ts` profiles) and can be switched on or off later. A pack never changes how money, tax, shifts or the audit trail work.
@@ -43,6 +43,9 @@ What a shop must record depends on the country and is not known to Tillbase. The
 ### 4.4 Explicitly out of scope
 Medicine databases, interaction or substitute suggestions, dosage advice, e-prescription or insurer connections, tax or regulatory reporting formats, and any statement of legal compliance.
 
+## 4b. Installments pack
+Selling goods (appliances, phones, bikes, cars, furniture) for an advance plus scheduled dues, with a configurable late-fee policy, receipts, reminders, guarantor, a repossession record and a per-customer ledger. It is built on the existing khata ledger (`customer_ledger`, account `credit`), adds agreement, dues, payment, fee and event tables (all additive, integer minor units), and engine hooks only in checkout and refunds. It makes no legal, tax, interest or consumer-credit claims; the owner writes the terms text. Full design and data model: [INSTALLMENTS.md](INSTALLMENTS.md).
+
 ## 5. How a pack plugs in
 Keep it boring and testable:
 1. **Pack flag** in `settings` (`packs.lots`, `packs.prescriptions`, ...), set in setup, owner-changeable, audited.
@@ -58,7 +61,8 @@ Keep it boring and testable:
 2. Lots + expiry on receiving, expiry report, no sale blocking yet (record only).
 3. FEFO allocation and block/warn on expired.
 4. Stock-taking sheets.
-5. Prescription record and register (only after the scope question in 4.3 is answered for the first real pharmacy customer, with someone who knows that country's rules).
+5. Installments (see INSTALLMENTS.md section 14 for its own order; independent of lots, so it can start any time).
+6. Prescription record and register (only after the scope question in 4.3 is answered for the first real pharmacy customer, with someone who knows that country's rules).
 
 ## 7. Open questions
 - Which countries first? The answer decides the record fields in 4.3.
