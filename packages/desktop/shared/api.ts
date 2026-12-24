@@ -1,6 +1,14 @@
 import type {
   OwnerViewStatus,
+  Station,
+  StationKind,
+  PrinterTarget,
+  PrinterInput,
+  PrintRoute,
+  JobKind,
+  StationServerStatus,
   DataCheckResult,
+  ComputerCheck,
   VariantStockView,
   AvailabilityRule,
   AvailabilityRuleInput,
@@ -587,10 +595,11 @@ export type QuoteErrorCode = (typeof QUOTE_ERROR_CODES)[number];
 export type {
   BulkPriceInput, CategoryInput, GridResultRow, GridRowInput, ItemFieldsPatch, ItemTemplateInput, OptionGroupInput, OptionValueInput,
   PriceChange, PriceEditResult, PriceEditRow, PriceGridResult, VariantInput,
-  AvailabilityRule, AvailabilityRuleInput, AvailabilityTarget, OwnerViewStatus, VariantStockView, OwnerViewDevice, OwnerViewRequest, OwnerViewResult, SalesTodayView, DayCloseView, TopItemsView, QuoteComponent, Bundle, BundleSlot, BundleChoice, BundleInput, BundleSlotInput, BundleChoiceInput, SaleItemComponent,
+  PrinterTarget, PrinterInput, PrintRoute, JobKind, PrinterTransport, PrinterProtocol, Station, StationKind, StationListKind, StationServerStatus, AvailabilityRule, AvailabilityRuleInput, AvailabilityTarget, OwnerViewStatus, VariantStockView, OwnerViewDevice, OwnerViewRequest, OwnerViewResult, SalesTodayView, DayCloseView, TopItemsView, QuoteComponent, Bundle, BundleSlot, BundleChoice, BundleInput, BundleSlotInput, BundleChoiceInput, SaleItemComponent,
   PosCatalog, PosCategory, PosItem, PosBundle, PosBundleSlot, PosBundleChoice, PosOptionGroup, PosOptionValue, PosVariant,
   CatalogCsvAction, CatalogCsvIssue, CatalogCsvResult, CatalogCsvRow, CatalogImportBatch, CatalogUndoResult,
   DataCheckResult,
+  ComputerCheck,
 } from "@tillbase/core";
 
 /** The choices on the catalogue import screen. */
@@ -687,6 +696,33 @@ export interface TillbaseApi {
    */
   setOwnerViewTunnel(host: string | null, sessionHours: number, idleMinutes: number): Promise<OwnerViewStatus>;
   /** Owner only. A one-time code to type on the phone, valid 5 minutes. Needs the view to be on. Audited. */
+  /** Stations (ADR 0001): screens that connect to this computer. All owner only (settings.manage) and audited. */
+  listStations(): Promise<Station[]>;
+  /** Adds a station and makes its first pairing code, to be typed on the device within 5 minutes. */
+  addStation(input: { name: string; kind: StationKind }): Promise<{ station: Station; code: string; expiresAt: string }>;
+  /** A new code for a station (also for a paired one whose device was lost: pairing again replaces its token). */
+  newStationCode(stationId: string): Promise<{ code: string; expiresAt: string }>;
+  renameStation(stationId: string, name: string): Promise<Station>;
+  /** Printers and where each kind of slip goes (ADR 0001, print routing). Owner only (settings.manage) and audited. `defaultPrinter` is the single printer from the printer settings, if set. */
+  listPrinters(): Promise<{ printers: PrinterTarget[]; defaultPrinter: PrinterTarget | null; routes: PrintRoute[]; pdfFallback: boolean }>;
+  /** `id` null adds a printer; an id changes that printer. */
+  savePrinter(id: string | null, input: PrinterInput): Promise<PrinterTarget>;
+  removePrinter(id: string): Promise<PrinterTarget[]>;
+  /** Send a kind of slip (receipt, kitchen, report), optionally for one station or one category (kitchen only), to a printer; `printerId` null clears that route. */
+  setPrintRoute(route: { jobKind: JobKind; stationId?: string | null; categoryId?: string | null; printerId: string | null }): Promise<PrintRoute[]>;
+  /** Save slips that have no printer (or whose printer failed) as PDF files in the printouts folder. Off by default. */
+  setPrintPdfFallback(on: boolean): Promise<boolean>;
+  /** Prints a test slip on one printer (`id` "default" for the one in the printer settings). Never throws for printer trouble. */
+  testPrinter(id: string, openDrawer?: boolean): Promise<PrintResult>;
+  /** Ports and devices that could be a printer: COM ports on Windows, /dev/... on Mac and Linux. */
+  listDevicePorts(): Promise<string[]>;
+  /** The switch for stations, the port, shop network or this computer only, an optional tunnel host, and whether the listener is really up. Owner only. */
+  getStationServer(): Promise<StationServerStatus>;
+  setStationServer(input: { enabled: boolean; port: number; lan: boolean; tunnelHost?: string | null }): Promise<StationServerStatus>;
+  /** Kitchen and bar screens: show only these categories (none chosen means everything). */
+  setStationCategories(stationId: string, categoryIds: string[]): Promise<Station>;
+  /** Removes a station (or an owner phone): it stops working at once. Returns the list that is left. */
+  removeStation(stationId: string): Promise<Station[]>;
   createOwnerPairing(): Promise<{ code: string; expiresAt: string }>;
   /** Owner only. Remove a paired phone: its credential and sessions stop working at once. Audited. */
   revokeOwnerDevice(deviceId: string): Promise<OwnerViewStatus>;
@@ -911,6 +947,8 @@ export interface TillbaseApi {
   backupNow(): Promise<string>;
   /** Read-only health check of the shop's data, in plain words. Owner only (settings.manage). Audited. */
   checkMyData(): Promise<DataCheckResult>;
+  /** Is this computer a safe home for the data? Not in a cloud-synced folder or on a network share, disk writable and not nearly full. Owner only. */
+  checkThisComputer(): Promise<ComputerCheck>;
 
   // Sponsor line and "is there a newer Tillbase?". Neither sends anything about the shop.
   sponsorBanner(): Promise<AdView | null>;
@@ -976,7 +1014,8 @@ export interface TillbaseApi {
  * What happened when something was sent to the receipt printer. `no_printer`: none is set up, so the screen uses
  * the system print window. `failed`: one is set up but could not be used; `message` says why, in plain words.
  */
-export type PrintResult = { status: "printed" } | { status: "no_printer" } | { status: "failed"; message: string };
+/** `savedTo` is set when the PDF fallback is on and a copy of the slip was saved as a PDF (the path on the shop computer). */
+export type PrintResult = { status: "printed" } | { status: "no_printer"; savedTo?: string } | { status: "failed"; message: string; savedTo?: string };
 
 export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -1000,7 +1039,7 @@ export const channels: (keyof TillbaseApi)[] = [
   "setOwnerView",
   "setOwnerViewNetwork",
   "setOwnerViewTunnel",
-  "createOwnerPairing",
+  "createOwnerPairing","listStations","addStation","newStationCode","renameStation","listPrinters","savePrinter","removePrinter","setPrintRoute","setPrintPdfFallback","testPrinter","listDevicePorts","getStationServer","setStationServer","setStationCategories","removeStation",
   "revokeOwnerDevice",
   "saveAvailabilityRules",
   "setSoldOut",
@@ -1040,7 +1079,7 @@ export const channels: (keyof TillbaseApi)[] = [
   "roster","clockIn","clockOut","attendance","addShiftRecord","removeShiftRecord",
   "listEmployees","createEmployee","updateEmployee","giveAdvance",
   "payrollPreview","runPayroll","payPayslip","payslips",
-  "profitAndLoss","backupNow","checkMyData",
+  "profitAndLoss","backupNow","checkMyData","checkThisComputer",
   "sponsorBanner","openSponsor","appVersion","checkForUpdate","openDownloadPage",
   "backupStatus","chooseBackupFolder","clearBackupFolder","restoreBackup",
   "exportAccounting",

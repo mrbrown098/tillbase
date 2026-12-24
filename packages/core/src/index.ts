@@ -107,6 +107,7 @@ export {
   receiptJob,
   statementJob,
   kitchenTicketJob,
+  plainTextJob,
   reportJob,
   drawerKickJob, drawerKickBytes,
 } from "./escpos.js";
@@ -150,3 +151,10 @@ export * from "./pre-update-backup.js";
 
 export * from "./data-check.js";
 export * from "./system-print.js";
+export * from "./stations.js";
+export * from "./kitchen-feed.js";
+export * from "./station-gateway.js";
+export * from "./device-print.js";
+export * from "./pdf-text.js";
+export * from "./print-routing.js";
+export * from "./computer-check.js";

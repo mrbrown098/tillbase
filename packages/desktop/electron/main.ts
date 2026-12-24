@@ -10,7 +10,8 @@ import { createUpdateChecker } from "./updates.js";
 import { createHandlers } from "./handlers.js";
 import { createOwnerViewGateway } from "./owner-view.js";
 import { OwnerViewServer } from "./owner-view-server.js";
-import { OwnerViewService } from "@tillbase/core";
+import { StationServer } from "./station-server.js";
+import { OwnerViewService, StationGateway, StationService } from "@tillbase/core";
 
 const devServerUrl = process.env.VITE_DEV_SERVER_URL;
 
@@ -130,15 +131,23 @@ void app.whenReady().then(async () => {
     log: (line) => console.log(line),
   });
   void ownerViewServer.sync();
+  // Stations (kitchen screens and so on): nothing listens until the owner switches it on in settings.
+  const stationSettings = new StationService(db);
+  const stationServer = new StationServer({
+    gateway: new StationGateway(db),
+    config: () => stationSettings.config(),
+    log: (line) => console.log(line),
+  });
+  void stationServer.sync();
   registerIpc(
-    createHandlers(db, "T1", Date.now, { backup, backups, afterRestore, dbPath: path, afterShiftClose: quietBackup, files, reportOutput, ads, updates, appVersion: app.getVersion(), printing: { listSystem }, ownerViewChanged: () => ownerViewServer.sync(), ownerViewState: () => ({ listening: ownerViewServer.address(), problem: ownerViewServer.problem() }) }),
+    createHandlers(db, "T1", Date.now, { backup, backups, afterRestore, dbPath: path, afterShiftClose: quietBackup, files, reportOutput, ads, updates, appVersion: app.getVersion(), printing: { listSystem, fallbackDir: join(app.getPath("userData"), "printouts") }, ownerViewChanged: () => ownerViewServer.sync(), stationsChanged: () => stationServer.sync(), stationServerState: () => ({ listening: stationServer.address(), problem: stationServer.problem() }), ownerViewState: () => ({ listening: ownerViewServer.address(), problem: ownerViewServer.problem() }) }),
   );
   createWindow();
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
-  app.on("before-quit", () => { void ownerViewServer.close(); db.close(); });
+  app.on("before-quit", () => { void ownerViewServer.close(); void stationServer.close(); db.close(); });
 });
 
 app.on("window-all-closed", () => {

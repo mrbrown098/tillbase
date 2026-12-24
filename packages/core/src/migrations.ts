@@ -937,6 +937,106 @@ export const migrations: Migration[] = [
       ALTER TABLE owner_view_config ADD COLUMN idle_minutes INTEGER NOT NULL DEFAULT 120 CHECK (idle_minutes = 0 OR idle_minutes BETWEEN 5 AND 1440);
     `,
   },
+  {
+    // Stations (ADR 0001): screens that connect to this computer. Additive; no station exists until the owner adds one.
+    // A station is created by the owner (name + kind), then paired once with a one-time code; only the hash of its secret is kept.
+    version: 23,
+    sql: `
+      CREATE TABLE stations (
+        id           TEXT PRIMARY KEY,
+        name         TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 60),
+        kind         TEXT NOT NULL CHECK (kind IN ('counter', 'kitchen', 'bar', 'office')),
+        secret_salt  TEXT,
+        secret_hash  TEXT,
+        created_by   TEXT NOT NULL REFERENCES users(id),
+        created_at   TEXT NOT NULL,
+        paired_at    TEXT,
+        last_seen_at TEXT,
+        removed_at   TEXT
+      );
+      CREATE UNIQUE INDEX idx_stations_name ON stations(name COLLATE NOCASE) WHERE removed_at IS NULL;
+      CREATE TABLE station_pairings (
+        id         TEXT PRIMARY KEY,
+        station_id TEXT NOT NULL REFERENCES stations(id),
+        code_salt  TEXT NOT NULL,
+        code_hash  TEXT NOT NULL,
+        created_by TEXT NOT NULL REFERENCES users(id),
+        expires_at TEXT NOT NULL,
+        used_at    TEXT,
+        fails      INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE station_config (
+        id         INTEGER PRIMARY KEY CHECK (id = 1),
+        enabled    INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+        port       INTEGER NOT NULL DEFAULT 8788 CHECK (port BETWEEN 1024 AND 65535),
+        lan        INTEGER NOT NULL DEFAULT 0 CHECK (lan IN (0, 1)),
+        updated_at TEXT
+      );
+      INSERT INTO station_config (id, enabled) VALUES (1, 0);
+    `,
+  },
+  {
+    // Kitchen display feed (ADR 0001): which categories a kitchen or bar station handles (none = everything), a change counter that
+    // stations follow, and a tunnel host for stations. The counter is written by triggers, so every path that changes an order
+    // (send, status, split, cancel, pay) is covered without touching the order code.
+    version: 24,
+    sql: `
+      CREATE TABLE station_categories (
+        station_id  TEXT NOT NULL REFERENCES stations(id),
+        category_id TEXT NOT NULL REFERENCES categories(id),
+        PRIMARY KEY (station_id, category_id)
+      );
+      CREATE TABLE kitchen_events (
+        seq            INTEGER PRIMARY KEY AUTOINCREMENT,
+        order_id       TEXT NOT NULL,
+        kitchen_status TEXT,
+        at             TEXT NOT NULL
+      );
+      CREATE TRIGGER trg_kitchen_events_order AFTER UPDATE OF kitchen_status, sent_at, status ON orders
+      WHEN OLD.kitchen_status IS NOT NEW.kitchen_status OR OLD.sent_at IS NOT NEW.sent_at OR OLD.status IS NOT NEW.status
+      BEGIN
+        INSERT INTO kitchen_events (order_id, kitchen_status, at) VALUES (NEW.id, NEW.kitchen_status, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+      END;
+      CREATE TRIGGER trg_kitchen_events_items AFTER UPDATE OF sent_at ON order_items
+      WHEN OLD.sent_at IS NOT NEW.sent_at
+      BEGIN
+        INSERT INTO kitchen_events (order_id, kitchen_status, at) VALUES (NEW.order_id, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+      END;
+      ALTER TABLE station_config ADD COLUMN tunnel_host TEXT;
+    `,
+  },
+  {
+    // Print routing (ADR 0001): several named printers, and which printer a kind of job goes to, by station and by category.
+    // The single printer in the settings stays as the default, so a shop that does nothing prints exactly as before.
+    version: 25,
+    sql: `
+      CREATE TABLE printers (
+        id             TEXT PRIMARY KEY,
+        name           TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 60),
+        transport      TEXT NOT NULL CHECK (transport IN ('network', 'system', 'device')),
+        host           TEXT NOT NULL DEFAULT '',
+        port           INTEGER NOT NULL DEFAULT 9100 CHECK (port BETWEEN 1 AND 65535),
+        system_name    TEXT NOT NULL DEFAULT '',
+        device_path    TEXT NOT NULL DEFAULT '',
+        paper_mm       INTEGER CHECK (paper_mm IS NULL OR paper_mm IN (58, 80)),
+        protocol       TEXT NOT NULL DEFAULT 'escpos' CHECK (protocol IN ('escpos', 'text')),
+        open_drawer    INTEGER NOT NULL DEFAULT 0 CHECK (open_drawer IN (0, 1)),
+        drawer_pin     INTEGER NOT NULL DEFAULT 2 CHECK (drawer_pin IN (2, 5)),
+        drawer_pulse_ms INTEGER NOT NULL DEFAULT 50 CHECK (drawer_pulse_ms BETWEEN 20 AND 500),
+        created_at     TEXT NOT NULL,
+        removed_at     TEXT
+      );
+      CREATE UNIQUE INDEX idx_printers_name ON printers(name COLLATE NOCASE) WHERE removed_at IS NULL;
+      CREATE TABLE print_routes (
+        id          TEXT PRIMARY KEY,
+        job_kind    TEXT NOT NULL CHECK (job_kind IN ('receipt', 'kitchen', 'report')),
+        station_id  TEXT REFERENCES stations(id),
+        category_id TEXT REFERENCES categories(id),
+        printer_id  TEXT NOT NULL REFERENCES printers(id)
+      );
+      CREATE UNIQUE INDEX idx_print_routes_key ON print_routes(job_kind, COALESCE(station_id, ''), COALESCE(category_id, ''));
+    `,
+  },
 ];
 
 /** Apply any migrations that have not run yet. Safe to call on every start. */

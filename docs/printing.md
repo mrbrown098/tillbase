@@ -38,11 +38,39 @@ Plug the drawer's cable into the **printer** (the small RJ11/RJ12 socket marked 
 ## macOS and Linux
 Tillbase hands the bytes to the system's CUPS print queue with `lp -o raw`. Add the printer as a *Raw* queue (or the "Generic / Text Only" driver) and use `--list-printers` to see its name.
 
-## What is not supported
-Bluetooth and serial (COM) receipt printers, label printers, and printers that cannot take raw ESC/POS. For these use the print window (receipts then come out through the normal Windows driver, without the drawer pulse).
+## Several printers: kitchen, bar, receipt
+The one printer in the printer settings stays the default. If you do nothing else, everything prints there, exactly as before.
+
+To use more than one, add named printers (owner only: `savePrinter`) and say where each kind of slip goes (`setPrintRoute`):
+
+| A printer is connected by | What to give | Typical use |
+|---|---|---|
+| **network** | address (like 192.168.1.50) and port (9100) | most Ethernet and WiFi printers |
+| **installed on this computer** | the name the system lists | USB printers on Windows, macOS, Linux, and Bluetooth printers the system has paired |
+| **port or device** | `COM3` (Windows), `/dev/usb/lp0` or `/dev/rfcomm0` (Linux), `/dev/cu.Name` (macOS) | USB-serial and Bluetooth-serial printers |
+
+Kinds of slip: **receipt** (sales, refunds, statements), **kitchen** (tickets), **report** (day close). For kitchen tickets you can also choose a **category**, so drinks go to the bar printer and food to the kitchen printer; one order with both prints two slips, each headed with its printer's name ("BAR  #12"). A second counter's receipts can go to its own printer (by station; this takes effect when counter stations can sell, ADR phase S5).
+
+The first matching route wins: kind + station + category, kind + category, kind + station, kind, then the default printer. A printer that is removed takes its routes with it, and those slips go to the next match.
+
+**Test a printer:** `testPrinter(id)` prints a test slip on that one printer (and pulses its drawer if you ask). `"default"` is the printer from the printer settings.
+
+**Language:** *ESC/POS* is what nearly every receipt printer speaks, including Epson, Xprinter, Rongta, Munbyn, Bixolon, and Star printers in their ESC/POS emulation (the factory setting on most). Choose *plain text* only for a printer that does not understand ESC/POS (a text-only or dot-matrix printer): it gets the words with no pictures, no cutter and no drawer. Star printers set to StarPRNT or Star Line mode, label printers (ZPL, TSPL) and receipts with Urdu, Arabic, Chinese or other non-Latin scripts are not supported by the printer path (the character table only has Latin letters).
+
+### Bluetooth
+Tillbase does not talk Bluetooth itself. It uses what the operating system has made of the pairing:
+- **Windows:** pair the printer in Settings; Windows then makes either an installed printer (use *installed*) or a COM port (Settings, Bluetooth, More options, COM ports: use the *outgoing* port, like `COM5`, as a *port or device* printer).
+- **macOS:** pair it; it appears as `/dev/cu.<name>` (use *port or device*) or as an installed printer.
+- **Linux:** pair with `bluetoothctl`, then `sudo rfcomm bind 0 <printer address>` and use `/dev/rfcomm0`. The user running Tillbase must be in the group that owns the device (usually `dialout`).
+Bluetooth printers can sleep and drop the connection; if a slip fails, switch the printer on and print again. Not tested on real Bluetooth printers.
+
+### No printer at all: PDF copy
+Switch on *save slips as PDF when there is no printer* (`setPrintPdfFallback(true)`, off by default). A slip that has nowhere to go, or whose printer failed, is also saved as a PDF in the `printouts` folder in the app's data folder (the newest 200 are kept), and the answer carries `savedTo`. The PDF is one page as wide as the paper, in a fixed-width font. Latin letters only: other scripts show as `?`. Screens that already open the system print window on `no_printer` keep doing so.
 
 ## For developers
 - Sending to an installed printer: `sendToSystemPrinter(name, bytes)` in `packages/core/src/system-print.ts` (Windows: spooler `WritePrinter` with the RAW data type through PowerShell, the printer name and the job file passed in environment variables, never in the script text; others: `lp -d <name> -o raw`). `listInstalledPrinters()` lists names (`Get-Printer`, or `lpstat -e`).
 - One test page for the app and the script: `printerTestJob(storeName, options)` in `packages/core/src/printer.ts`.
 - Drawer pulse: `drawerKickBytes(pin, pulseMs)` = `ESC p m t1 t2` (`m` 0 for pin 2, 1 for pin 5; on for t1 x 2 ms; off 500 ms). Settings `printer.drawerPin` and `printer.drawerPulseMs`, validated in `PrinterConfigService`.
 - API: `getPrinter`, `setPrinter({ transport, systemName, drawerPin, drawerPulseMs, ... })`, `listSystemPrinters`, `printTestPage(openDrawer?)`, `openCashDrawer`. A print never throws: it answers `printed`, `no_printer` or `failed` with a message.
+- Routing: `PrintRouting` in `packages/core/src/print-routing.ts` (printers, routes, `resolve(kind, { stationId, categoryId })`, `splitTicket`). Tables `printers`, `print_routes` (migration 25). Device writes: `writeToDevice` / `normalizeDevicePath` / `listDevicePrinters` in `device-print.ts` (a path must match a short list of printer-device shapes, so the app can never write to an ordinary file). PDF: `textToPdf` in `pdf-text.ts` (no library).
+- API (owner only, audited): `listPrinters`, `savePrinter`, `removePrinter`, `setPrintRoute`, `setPrintPdfFallback`, `testPrinter`, `listDevicePorts`.

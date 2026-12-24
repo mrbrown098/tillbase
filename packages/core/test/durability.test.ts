@@ -136,7 +136,7 @@ describe("check my data", () => {
     // scribble over a stretch of the file, as a failing disk might
     const fd = openSync(file, "r+");
     const size = statSync(file).size;
-    writeSync(fd, Buffer.alloc(2048, 0xab), 0, 2048, Math.max(4096, Math.floor(size / 2)));
+    writeSync(fd, Buffer.alloc(size - 4096, 0xab), 0, size - 4096, 4096); // everything after the first page, which holds the table list
     closeSync(fd);
     const raw = new Database(file);
     const r = checkMyData(raw);

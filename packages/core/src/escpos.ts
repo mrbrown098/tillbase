@@ -272,3 +272,13 @@ export function drawerKickBytes(pin: number = 2, pulseMs: number = 50): number[]
 export function drawerKickJob(opts: { pin?: number; pulseMs?: number } = {}): Uint8Array {
   return Uint8Array.from([...cmd.init, ...drawerKickBytes(opts.pin, opts.pulseMs)]);
 }
+
+/**
+ * For a printer that does not speak ESC/POS (a text-only or dot-matrix printer, or a driver that wants plain text): the text with
+ * carriage-return line ends, a few blank lines and a form feed. No pictures, no cutter and no drawer. Accents are dropped as for ESC/POS.
+ */
+export function plainTextJob(text: string, opts: { feedLines?: number } = {}): Uint8Array {
+  const body = encodeText(text.replace(/\r/g, "")).flatMap((b) => (b === LF ? [0x0d, LF] : [b]));
+  const feed = Array.from({ length: opts.feedLines ?? 3 }, () => [0x0d, LF]).flat();
+  return Uint8Array.from([...body, 0x0d, LF, ...feed, 0x0c]);
+}

@@ -35,7 +35,7 @@ const TYPES: Record<string, string> = {
   ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".ico": "image/x-icon",
   ".webmanifest": "application/manifest+json", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8",
 };
-const SECURITY: Record<string, string> = {
+export const SECURITY: Record<string, string> = {
   "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
@@ -222,14 +222,14 @@ export class OwnerViewServer {
   }
 }
 
-function sameOrigin(origin: string, host: string | undefined): boolean {
+export function sameOrigin(origin: string, host: string | undefined): boolean {
   try { return host !== undefined && new URL(origin).host === host; } catch { return false; }
 }
 
-const isLoopback = (a: string | undefined): boolean => a === "127.0.0.1" || a === "::1" || a === "::ffff:127.0.0.1";
+export const isLoopback = (a: string | undefined): boolean => a === "127.0.0.1" || a === "::1" || a === "::ffff:127.0.0.1";
 
 /** The first (or, for X-Forwarded-For, the last: the one the tunnel itself wrote) comma-separated value of a header. */
-function first(v: string | string[] | undefined, last = false): string | undefined {
+export function first(v: string | string[] | undefined, last = false): string | undefined {
   const parts = (Array.isArray(v) ? v.join(",") : v ?? "").split(",").map((x) => x.trim()).filter(Boolean);
   return parts.length ? parts[last ? parts.length - 1 : 0] : undefined;
 }
@@ -238,7 +238,7 @@ function first(v: string | string[] | undefined, last = false): string | undefin
  * One key per phone: its address. A phone on IPv6 may change the end of its address all the time, so the key is the /64 the carrier gave
  * it. Anything that is not an address gets one shared key (so junk cannot make endless keys).
  */
-function phoneKey(addr: string): string {
+export function phoneKey(addr: string): string {
   const a = addr.replace(/^::ffff:/i, "");
   const kind = isIP(a);
   if (kind === 4) return a;
@@ -250,6 +250,6 @@ function phoneKey(addr: string): string {
   return groups.slice(0, 4).map((g) => g.padStart(4, "0")).join(":") + "::/64";
 }
 
-function originIs(origin: string, host: string): boolean {
+export function originIs(origin: string, host: string): boolean {
   try { const u = new URL(origin); return u.protocol === "https:" && u.host === host; } catch { return false; }
 }
