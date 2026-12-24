@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { networkInterfaces } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   CategoryService,
   ItemCatalogService,
@@ -81,6 +81,8 @@ import {
   type ImportResult,
   formatDayClose,
   checkMyData,
+  checkComputer,
+  type ComputerCheck,
   type Permission,
   type Sale,
   type User,
@@ -1725,6 +1727,13 @@ export function createHandlers(
         summary: result.ok ? "Checked the data: healthy" : `Checked the data: ${problems} problem(s)`,
         detail: { ok: result.ok, findings: result.findings.map((f) => ({ code: f.code, count: f.count })) },
       });
+      return result;
+    },
+    async checkThisComputer() {
+      const user = authorize("settings.manage");
+      const dir = hooks.dbPath && hooks.dbPath !== ":memory:" ? dirname(hooks.dbPath) : null;
+      const result: ComputerCheck = dir ? checkComputer({ dataDir: dir, now }) : { ok: true, platform: process.platform, findings: [{ severity: "ok", code: "memory", message: "This is a test copy that is not saved to disk." }], summary: "This computer is fine for Tillbase." };
+      note(user, { action: "computer.check", entity: "database", summary: result.ok ? "Checked this computer: fine" : "Checked this computer: problem found", detail: { findings: result.findings.filter((f) => f.severity !== "ok").map((f) => f.code) } });
       return result;
     },
     async backupStatus() {

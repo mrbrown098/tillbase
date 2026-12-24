@@ -140,3 +140,13 @@ describe("check my data API", () => {
     expect(r.findings[0]?.code).toBe("customer_balance_mismatch");
   });
 });
+
+describe("check this computer API", () => {
+  it("is owner only, audited, and fine for an in-memory test copy", async () => {
+    const r = await api.checkThisComputer();
+    expect(r.ok).toBe(true);
+    expect((await api.listAudit({})).some((e) => e.action === "computer.check")).toBe(true);
+    await asRole("E-cashier", "cashier");
+    await expect(api.checkThisComputer()).rejects.toThrow(/permission/);
+  });
+});
