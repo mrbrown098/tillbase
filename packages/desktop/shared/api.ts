@@ -2,6 +2,10 @@ import type {
   OwnerViewStatus,
   Station,
   StationKind,
+  PrinterTarget,
+  PrinterInput,
+  PrintRoute,
+  JobKind,
   StationServerStatus,
   DataCheckResult,
   VariantStockView,
@@ -590,7 +594,7 @@ export type QuoteErrorCode = (typeof QUOTE_ERROR_CODES)[number];
 export type {
   BulkPriceInput, CategoryInput, GridResultRow, GridRowInput, ItemFieldsPatch, ItemTemplateInput, OptionGroupInput, OptionValueInput,
   PriceChange, PriceEditResult, PriceEditRow, PriceGridResult, VariantInput,
-  Station, StationKind, StationListKind, StationServerStatus, AvailabilityRule, AvailabilityRuleInput, AvailabilityTarget, OwnerViewStatus, VariantStockView, OwnerViewDevice, OwnerViewRequest, OwnerViewResult, SalesTodayView, DayCloseView, TopItemsView, QuoteComponent, Bundle, BundleSlot, BundleChoice, BundleInput, BundleSlotInput, BundleChoiceInput, SaleItemComponent,
+  PrinterTarget, PrinterInput, PrintRoute, JobKind, PrinterTransport, PrinterProtocol, Station, StationKind, StationListKind, StationServerStatus, AvailabilityRule, AvailabilityRuleInput, AvailabilityTarget, OwnerViewStatus, VariantStockView, OwnerViewDevice, OwnerViewRequest, OwnerViewResult, SalesTodayView, DayCloseView, TopItemsView, QuoteComponent, Bundle, BundleSlot, BundleChoice, BundleInput, BundleSlotInput, BundleChoiceInput, SaleItemComponent,
   PosCatalog, PosCategory, PosItem, PosBundle, PosBundleSlot, PosBundleChoice, PosOptionGroup, PosOptionValue, PosVariant,
   CatalogCsvAction, CatalogCsvIssue, CatalogCsvResult, CatalogCsvRow, CatalogImportBatch, CatalogUndoResult,
   DataCheckResult,
@@ -697,6 +701,19 @@ export interface TillbaseApi {
   /** A new code for a station (also for a paired one whose device was lost: pairing again replaces its token). */
   newStationCode(stationId: string): Promise<{ code: string; expiresAt: string }>;
   renameStation(stationId: string, name: string): Promise<Station>;
+  /** Printers and where each kind of slip goes (ADR 0001, print routing). Owner only (settings.manage) and audited. `defaultPrinter` is the single printer from the printer settings, if set. */
+  listPrinters(): Promise<{ printers: PrinterTarget[]; defaultPrinter: PrinterTarget | null; routes: PrintRoute[]; pdfFallback: boolean }>;
+  /** `id` null adds a printer; an id changes that printer. */
+  savePrinter(id: string | null, input: PrinterInput): Promise<PrinterTarget>;
+  removePrinter(id: string): Promise<PrinterTarget[]>;
+  /** Send a kind of slip (receipt, kitchen, report), optionally for one station or one category (kitchen only), to a printer; `printerId` null clears that route. */
+  setPrintRoute(route: { jobKind: JobKind; stationId?: string | null; categoryId?: string | null; printerId: string | null }): Promise<PrintRoute[]>;
+  /** Save slips that have no printer (or whose printer failed) as PDF files in the printouts folder. Off by default. */
+  setPrintPdfFallback(on: boolean): Promise<boolean>;
+  /** Prints a test slip on one printer (`id` "default" for the one in the printer settings). Never throws for printer trouble. */
+  testPrinter(id: string, openDrawer?: boolean): Promise<PrintResult>;
+  /** Ports and devices that could be a printer: COM ports on Windows, /dev/... on Mac and Linux. */
+  listDevicePorts(): Promise<string[]>;
   /** The switch for stations, the port, shop network or this computer only, an optional tunnel host, and whether the listener is really up. Owner only. */
   getStationServer(): Promise<StationServerStatus>;
   setStationServer(input: { enabled: boolean; port: number; lan: boolean; tunnelHost?: string | null }): Promise<StationServerStatus>;
@@ -993,7 +1010,8 @@ export interface TillbaseApi {
  * What happened when something was sent to the receipt printer. `no_printer`: none is set up, so the screen uses
  * the system print window. `failed`: one is set up but could not be used; `message` says why, in plain words.
  */
-export type PrintResult = { status: "printed" } | { status: "no_printer" } | { status: "failed"; message: string };
+/** `savedTo` is set when the PDF fallback is on and a copy of the slip was saved as a PDF (the path on the shop computer). */
+export type PrintResult = { status: "printed" } | { status: "no_printer"; savedTo?: string } | { status: "failed"; message: string; savedTo?: string };
 
 export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -1017,7 +1035,7 @@ export const channels: (keyof TillbaseApi)[] = [
   "setOwnerView",
   "setOwnerViewNetwork",
   "setOwnerViewTunnel",
-  "createOwnerPairing","listStations","addStation","newStationCode","renameStation","getStationServer","setStationServer","setStationCategories","removeStation",
+  "createOwnerPairing","listStations","addStation","newStationCode","renameStation","listPrinters","savePrinter","removePrinter","setPrintRoute","setPrintPdfFallback","testPrinter","listDevicePorts","getStationServer","setStationServer","setStationCategories","removeStation",
   "revokeOwnerDevice",
   "saveAvailabilityRules",
   "setSoldOut",

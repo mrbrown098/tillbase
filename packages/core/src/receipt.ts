@@ -215,7 +215,7 @@ export function formatRefundReceipt(refund: Refund, sale: Sale, opts: ReceiptOpt
 const orderTypeLabel = { dine_in: "Dine-in", takeaway: "Takeaway", delivery: "Delivery" } as const;
 
 /** The kitchen ticket: only what was newly sent, with add-ons and notes. `width` is 28 on screen, 32 or 48 on paper. */
-export function formatKitchenTicket(t: KitchenTicket, opts: { width?: number } = {}): string {
+export function formatKitchenTicket(t: KitchenTicket, opts: { width?: number; /** The word at the top, "KITCHEN" unless the ticket goes to a named printer ("BAR"). */ label?: string } = {}): string {
   const width = opts.width ?? 28;
   const rule = "-".repeat(width);
   const lines = t.items.flatMap((i) => {
@@ -238,7 +238,7 @@ export function formatKitchenTicket(t: KitchenTicket, opts: { width?: number } =
     return out;
   });
   return [
-    `KITCHEN  #${t.token}`,
+    `${(opts.label ?? "KITCHEN").slice(0, 14)}  #${t.token}`,
     `${orderTypeLabel[t.type]}${t.tableLabel ? `  Table ${t.tableLabel}` : ""}`,
     rule,
     ...lines,

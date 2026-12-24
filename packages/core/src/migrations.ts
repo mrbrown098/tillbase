@@ -1005,6 +1005,38 @@ export const migrations: Migration[] = [
       ALTER TABLE station_config ADD COLUMN tunnel_host TEXT;
     `,
   },
+  {
+    // Print routing (ADR 0001): several named printers, and which printer a kind of job goes to, by station and by category.
+    // The single printer in the settings stays as the default, so a shop that does nothing prints exactly as before.
+    version: 25,
+    sql: `
+      CREATE TABLE printers (
+        id             TEXT PRIMARY KEY,
+        name           TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 60),
+        transport      TEXT NOT NULL CHECK (transport IN ('network', 'system', 'device')),
+        host           TEXT NOT NULL DEFAULT '',
+        port           INTEGER NOT NULL DEFAULT 9100 CHECK (port BETWEEN 1 AND 65535),
+        system_name    TEXT NOT NULL DEFAULT '',
+        device_path    TEXT NOT NULL DEFAULT '',
+        paper_mm       INTEGER CHECK (paper_mm IS NULL OR paper_mm IN (58, 80)),
+        protocol       TEXT NOT NULL DEFAULT 'escpos' CHECK (protocol IN ('escpos', 'text')),
+        open_drawer    INTEGER NOT NULL DEFAULT 0 CHECK (open_drawer IN (0, 1)),
+        drawer_pin     INTEGER NOT NULL DEFAULT 2 CHECK (drawer_pin IN (2, 5)),
+        drawer_pulse_ms INTEGER NOT NULL DEFAULT 50 CHECK (drawer_pulse_ms BETWEEN 20 AND 500),
+        created_at     TEXT NOT NULL,
+        removed_at     TEXT
+      );
+      CREATE UNIQUE INDEX idx_printers_name ON printers(name COLLATE NOCASE) WHERE removed_at IS NULL;
+      CREATE TABLE print_routes (
+        id          TEXT PRIMARY KEY,
+        job_kind    TEXT NOT NULL CHECK (job_kind IN ('receipt', 'kitchen', 'report')),
+        station_id  TEXT REFERENCES stations(id),
+        category_id TEXT REFERENCES categories(id),
+        printer_id  TEXT NOT NULL REFERENCES printers(id)
+      );
+      CREATE UNIQUE INDEX idx_print_routes_key ON print_routes(job_kind, COALESCE(station_id, ''), COALESCE(category_id, ''));
+    `,
+  },
 ];
 
 /** Apply any migrations that have not run yet. Safe to call on every start. */
