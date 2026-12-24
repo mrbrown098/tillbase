@@ -8,6 +8,7 @@ import type {
   JobKind,
   StationServerStatus,
   DataCheckResult,
+  ComputerCheck,
   VariantStockView,
   AvailabilityRule,
   AvailabilityRuleInput,
@@ -598,6 +599,7 @@ export type {
   PosCatalog, PosCategory, PosItem, PosBundle, PosBundleSlot, PosBundleChoice, PosOptionGroup, PosOptionValue, PosVariant,
   CatalogCsvAction, CatalogCsvIssue, CatalogCsvResult, CatalogCsvRow, CatalogImportBatch, CatalogUndoResult,
   DataCheckResult,
+  ComputerCheck,
 } from "@tillbase/core";
 
 /** The choices on the catalogue import screen. */
@@ -945,6 +947,8 @@ export interface TillbaseApi {
   backupNow(): Promise<string>;
   /** Read-only health check of the shop's data, in plain words. Owner only (settings.manage). Audited. */
   checkMyData(): Promise<DataCheckResult>;
+  /** Is this computer a safe home for the data? Not in a cloud-synced folder or on a network share, disk writable and not nearly full. Owner only. */
+  checkThisComputer(): Promise<ComputerCheck>;
 
   // Sponsor line and "is there a newer Tillbase?". Neither sends anything about the shop.
   sponsorBanner(): Promise<AdView | null>;
@@ -1075,7 +1079,7 @@ export const channels: (keyof TillbaseApi)[] = [
   "roster","clockIn","clockOut","attendance","addShiftRecord","removeShiftRecord",
   "listEmployees","createEmployee","updateEmployee","giveAdvance",
   "payrollPreview","runPayroll","payPayslip","payslips",
-  "profitAndLoss","backupNow","checkMyData",
+  "profitAndLoss","backupNow","checkMyData","checkThisComputer",
   "sponsorBanner","openSponsor","appVersion","checkForUpdate","openDownloadPage",
   "backupStatus","chooseBackupFolder","clearBackupFolder","restoreBackup",
   "exportAccounting",
