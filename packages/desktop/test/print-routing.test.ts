@@ -7,7 +7,7 @@ import { createHandlers } from "../electron/handlers";
 import type { TillbaseApi } from "../shared/api";
 
 // A port name that is valid on whichever system the test runs on.
-const PORT = process.platform === "win32" ? "COM3" : "/dev/usb/lp0";
+const PORT = process.platform === "win32" ? "COM3" : process.platform === "darwin" ? "/dev/cu.PrinterA" : "/dev/usb/lp0";
 const normalizePort = (p: string) => normalizeDevicePath(p);
 
 const text = (b: Uint8Array) => Buffer.from(b).toString("latin1");
