@@ -2,9 +2,13 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { OrderService, ProductService, openDatabase, type Db } from "@tillbase/core";
+import { OrderService, ProductService, normalizeDevicePath, openDatabase, type Db } from "@tillbase/core";
 import { createHandlers } from "../electron/handlers";
 import type { TillbaseApi } from "../shared/api";
+
+// A port name that is valid on whichever system the test runs on.
+const PORT = process.platform === "win32" ? "COM3" : "/dev/usb/lp0";
+const normalizePort = (p: string) => normalizeDevicePath(p);
 
 const text = (b: Uint8Array) => Buffer.from(b).toString("latin1");
 
@@ -106,10 +110,10 @@ describe("print routing through the app", () => {
   });
 
   it("sends receipts to a receipt printer of its own, and reports to another; the drawer follows the receipt printer", async () => {
-    const rec = await api.savePrinter(null, { name: "Counter", transport: "device", devicePath: "/dev/usb/lp0", openDrawer: true, drawerPin: 5 });
+    const rec = await api.savePrinter(null, { name: "Counter", transport: "device", devicePath: PORT, openDrawer: true, drawerPin: 5 });
     await api.setPrintRoute({ jobKind: "receipt", printerId: rec.id });
     expect(await api.testPrinter(rec.id, true)).toEqual({ status: "printed" });
-    expect(dev.map((x) => x.path)).toEqual(["/dev/usb/lp0"]);
+    expect(dev.map((x) => x.path)).toEqual([normalizePort(PORT)]);
     expect(Buffer.from(dev[0]!.bytes).toString("hex")).toContain("1b7001"); // pin 5
     await api.openCashDrawer();
     expect(dev).toHaveLength(2);
