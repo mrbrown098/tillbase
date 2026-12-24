@@ -119,6 +119,8 @@ export interface KitchenTicket {
     qty: number;
     modifiers: string[];
     note: string | null;
+    /** Where the item sits in the menu, so a ticket can be split between printers (kitchen, bar). */
+    categoryId?: string | null;
     /** The version chosen, e.g. "Large". */
     variant?: string | null;
     /** The options chosen. `mode` is "remove" for one that takes an ingredient out ("No onion"), "add" otherwise. */
@@ -375,6 +377,7 @@ export class OrderService {
     const modeOf = new Map(
       (this.db.prepare(`SELECT id, ingredient_mode AS mode FROM option_values WHERE id IN (${fresh.flatMap((i) => i.options).map(() => "?").join(",") || "''"})`).all(...fresh.flatMap((i) => i.options.map((o) => o.valueId))) as { id: string; mode: "add" | "remove" | "replace" }[]).map((r) => [r.id, r.mode]),
     );
+    const categoryOf = new Map((this.db.prepare(`SELECT id, category_id FROM products WHERE id IN (${fresh.map(() => "?").join(",")})`).all(...fresh.map((i) => i.productId)) as { id: string; category_id: string | null }[]).map((r) => [r.id, r.category_id]));
     return {
       orderId,
       token: o.token,
@@ -383,6 +386,7 @@ export class OrderService {
       note: o.note,
       items: fresh.map((i) => ({
         name: i.name, qty: i.qty, modifiers: i.modifiers.map((m) => m.name), note: i.note,
+        ...(categoryOf.get(i.productId) ? { categoryId: categoryOf.get(i.productId) } : {}),
         // Only lines that have them carry these, so a plain line keeps the shape it always had.
         ...(i.variantName ? { variant: i.variantName } : {}),
         ...(i.options.length > 0 ? { options: i.options.map((o) => ({ name: o.name, qty: o.qty, mode: modeOf.get(o.valueId) ?? "add" })) } : {}),

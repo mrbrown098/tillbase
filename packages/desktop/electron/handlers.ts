@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { networkInterfaces } from "node:os";
+import { join } from "node:path";
 import {
   CategoryService,
   ItemCatalogService,
@@ -14,6 +15,14 @@ import {
   OwnerViewService,
   StationService,
   KitchenFeed,
+  PrintRouting,
+  splitTicket,
+  type PrinterTarget,
+  type JobKind,
+  plainTextJob,
+  textToPdf,
+  writeToDevice,
+  listDevicePrinters,
   type StationServerStatus,
   type OwnerViewStatus,
   VariantStockService,
@@ -131,6 +140,11 @@ export function createHandlers(
       send?: (host: string, port: number, bytes: Uint8Array) => Promise<void>;
       /** Send to a printer installed on this computer. */
       sendSystem?: (name: string, bytes: Uint8Array) => Promise<void>;
+      /** Write to a port or device (COM3, /dev/usb/lp0). */
+      sendDevice?: (path: string, bytes: Uint8Array) => Promise<void>;
+      listDevices?: () => Promise<string[]>;
+      /** Where slips are saved as PDF when the PDF fallback is on and there is no printer to use. */
+      fallbackDir?: string;
       /** The printers this computer has (from Electron in the real app). */
       listSystem?: () => Promise<{ name: string; isDefault: boolean }[]>;
       decodeLogo?: DecodeFn;
@@ -158,6 +172,7 @@ export function createHandlers(
   const availability = new AvailabilityService(db);
   const ownerView = new OwnerViewService(db, now);
   const stations = new StationService(db, now);
+  const routing = new PrintRouting(db, now);
   const feed = new KitchenFeed(db, () => new Date(now()));
   const stationStatus = (): StationServerStatus => {
     const state = hooks.stationServerState?.();
@@ -370,23 +385,69 @@ export function createHandlers(
    * system print window), and if the printer cannot be reached it returns a plain message, so a sale is never held up.
    */
   const isSet = (cfg: { transport: string; systemName: string; host: string }) => (cfg.transport === "system" ? !!cfg.systemName : !!cfg.host);
-  const deliver = (cfg: { transport: string; systemName: string; host: string; port: number }, bytes: Uint8Array) =>
+  const deliver = (cfg: { transport: string; systemName: string; host: string; port: number; devicePath?: string }, bytes: Uint8Array) =>
     cfg.transport === "system"
       ? (hooks.printing?.sendSystem ?? sendToSystemPrinter)(cfg.systemName, bytes)
-      : (hooks.printing?.send ?? sendToPrinter)(cfg.host, cfg.port, bytes);
+      : cfg.transport === "device"
+        ? (hooks.printing?.sendDevice ?? writeToDevice)(cfg.devicePath ?? "", bytes)
+        : (hooks.printing?.send ?? sendToPrinter)(cfg.host, cfg.port, bytes);
 
-  const sendJob = async (build: (o: JobOptions & { chars: number }) => Uint8Array, opts: { logo?: boolean; drawer?: boolean } = {}): Promise<PrintResult> => {
-    const cfg = printerConfig.get();
-    if (!isSet(cfg)) return { status: "no_printer" };
+  interface JobOpts {
+    logo?: boolean;
+    drawer?: boolean;
+    /** What kind of slip this is, so routing can pick the printer. Default: receipt. */
+    kind?: JobKind;
+    stationId?: string | null;
+    /** A printer chosen by the caller (the test button, a split kitchen ticket). null means "no printer". */
+    target?: PrinterTarget | null;
+    /** The slip as plain text at a width, for printers that take plain text and for the PDF fallback. */
+    text?: (chars: number) => string;
+    title?: string;
+    /** The paper of the printer or the shop, for the PDF. */
+    paperMm?: 58 | 80;
+  }
+  /** Save a slip as a PDF in the printouts folder (the app's data folder), keeping the newest 200. Never throws. */
+  const savePdf = async (text: string, title: string, paperMm: 58 | 80): Promise<string | undefined> => {
+    const dir = hooks.printing?.fallbackDir;
+    if (!dir) return undefined;
     try {
-      const s = settings.get();
-      const paper = paperForWidth(s.receiptWidth);
-      const logo = opts.logo ? await logoRaster(s.businessLogo, paper, hooks.printing?.decodeLogo) : null;
-      const bytes = build({ paper, logo, openDrawer: !!opts.drawer && cfg.openDrawer, drawerPin: cfg.drawerPin, drawerPulseMs: cfg.drawerPulseMs, chars: PAPER_CHARS[paper] });
-      await deliver(cfg, bytes);
+      const { mkdir, writeFile, readdir, unlink } = await import("node:fs/promises");
+      await mkdir(dir, { recursive: true });
+      const stamp = new Date(now()).toISOString().replace(/[:.]/g, "-");
+      const file = join(dir, `${title.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "slip"}-${stamp}.pdf`);
+      await writeFile(file, textToPdf(text, { widthMm: paperMm, title, now: new Date(now()) }));
+      const old = (await readdir(dir)).filter((f) => f.endsWith(".pdf")).sort();
+      for (const f of old.slice(0, Math.max(0, old.length - 200))) await unlink(join(dir, f)).catch(() => undefined);
+      return file;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const sendJob = async (build: (o: JobOptions & { chars: number }) => Uint8Array, opts: JobOpts = {}): Promise<PrintResult> => {
+    const target = opts.target !== undefined ? opts.target : routing.resolve(opts.kind ?? "receipt", { stationId: opts.stationId });
+    const s = settings.get();
+    const paperMm = opts.paperMm ?? target?.paperMm ?? paperForWidth(s.receiptWidth);
+    // With the PDF fallback on, a slip nobody could print is kept as a file so it is not lost.
+    const keep = async (): Promise<string | undefined> => (opts.text && routing.pdfFallback() ? savePdf(opts.text(PAPER_CHARS[paperMm]), opts.title ?? opts.kind ?? "slip", paperMm) : undefined);
+    if (!target) {
+      const savedTo = await keep();
+      return savedTo ? { status: "no_printer", savedTo } : { status: "no_printer" };
+    }
+    try {
+      const paper = paperMm;
+      const chars = PAPER_CHARS[paper];
+      let bytes: Uint8Array;
+      if (target.protocol === "text" && opts.text) bytes = plainTextJob(opts.text(chars));
+      else {
+        const logo = opts.logo ? await logoRaster(s.businessLogo, paper, hooks.printing?.decodeLogo) : null;
+        bytes = build({ paper, logo, openDrawer: !!opts.drawer && target.openDrawer, drawerPin: target.drawerPin, drawerPulseMs: target.drawerPulseMs, chars });
+      }
+      await deliver(target, bytes);
       return { status: "printed" };
     } catch (e) {
-      return { status: "failed", message: e instanceof Error && e.message ? e.message : "The receipt printer did not answer." };
+      const savedTo = await keep();
+      return { status: "failed", message: e instanceof Error && e.message ? e.message : "The receipt printer did not answer.", ...(savedTo ? { savedTo } : {}) };
     }
   };
 
@@ -636,6 +697,53 @@ export function createHandlers(
         note(user, { action: "station.categories", entity: "station", entityId: stationId, summary: `${station.name} now shows ${after.categoryIds.length ? `${after.categoryIds.length} categor${after.categoryIds.length === 1 ? "y" : "ies"}` : "everything"}`, detail: { categoryIds: after.categoryIds } });
         return after;
       })();
+    },
+    // ---- Printers and print routing (owner only) ---------------------------
+    async listPrinters() {
+      authorize("settings.manage");
+      return { printers: routing.list(), defaultPrinter: routing.defaultPrinter(), routes: routing.routes(), pdfFallback: routing.pdfFallback() };
+    },
+    async savePrinter(id, input) {
+      const user = authorize("settings.manage");
+      return db.transaction(() => {
+        const p = id ? routing.update(id, input) : routing.add(input);
+        note(user, { action: id ? "printer.update" : "printer.add", entity: "printer", entityId: p.id, summary: `${id ? "Changed" : "Added"} printer ${p.name} (${p.transport})`, detail: { transport: p.transport, protocol: p.protocol } });
+        return p;
+      })();
+    },
+    async removePrinter(id) {
+      const user = authorize("settings.manage");
+      return db.transaction(() => {
+        const p = routing.remove(id);
+        note(user, { action: "printer.remove", entity: "printer", entityId: id, summary: `Removed printer ${p.name}` });
+        return routing.list();
+      })();
+    },
+    async setPrintRoute(route) {
+      const user = authorize("settings.manage");
+      return db.transaction(() => {
+        const out = routing.setRoute(route);
+        note(user, { action: "printer.route", entity: "printer", summary: `${route.printerId ? "Set" : "Cleared"} the printer for ${route.jobKind}${route.categoryId ? " by category" : ""}${route.stationId ? " for a station" : ""}`, detail: { ...route } });
+        return out;
+      })();
+    },
+    async setPrintPdfFallback(on) {
+      const user = authorize("settings.manage");
+      const v = routing.setPdfFallback(on === true);
+      note(user, { action: "printer.pdf", entity: "printer", summary: `Saving slips as PDF when there is no printer: ${v ? "on" : "off"}` });
+      return v;
+    },
+    async testPrinter(id, openDrawer) {
+      authorize("settings.manage");
+      const target = routing.get(id);
+      if (!target) throw new Error("Printer not found");
+      const s = settings.get();
+      const text = (w: number) => ["PRINTER TEST", `${target.name}`, `${target.transport}${target.transport === "network" ? ` ${target.host}:${target.port}` : ""}`, "1234567890".repeat(5).slice(0, w), s.storeName].join("\n");
+      return sendJob((o) => printerTestJob(s.storeName, { ...o, openDrawer: !!openDrawer }), { logo: true, target, text, title: "Printer test", drawer: !!openDrawer });
+    },
+    async listDevicePorts() {
+      authorize("settings.manage");
+      return (hooks.printing?.listDevices ?? (() => listDevicePrinters()))();
     },
     async removeStation(stationId) {
       const user = authorize("settings.manage");
@@ -1562,10 +1670,8 @@ export function createHandlers(
       const user = authorize("reports.view");
       const report = dayClose.report(date, { includeProfit: can(user.role, "finance.view") });
       const s = settings.get();
-      return sendJob(
-        (o) => statementJob(formatDayClose(report, { storeName: s.storeName, currency: s.currency, locale: s.locale, width: o.chars }), o),
-        { logo: true },
-      );
+      const text = (w: number) => formatDayClose(report, { storeName: s.storeName, currency: s.currency, locale: s.locale, width: w });
+      return sendJob((o) => statementJob(text(o.chars), o), { logo: true, kind: "report", text, title: "Day close" });
     },
     async auditActions() {
       authorize("audit.view");
@@ -1793,27 +1899,40 @@ export function createHandlers(
     async printRefundReceipt(refundId) {
       authorize("refund");
       const text = refundText(refundId);
-      return sendJob((o) => receiptJob(text, o), { logo: true, drawer: refunds.get(refundId)?.method === "cash" });
+      return sendJob((o) => receiptJob(text, o), { logo: true, drawer: refunds.get(refundId)?.method === "cash", text: () => text, title: "Refund" });
     },
     async printReceipt(saleId) {
       authorize("sell");
       const sale = sales.get(saleId);
       if (!sale) throw new Error("Sale not found");
       const text = receipt(sale);
-      return sendJob((o) => receiptJob(text, o), { logo: true, drawer: sale.payments.some((p) => p.method === "cash") });
+      return sendJob((o) => receiptJob(text, o), { logo: true, drawer: sale.payments.some((p) => p.method === "cash"), text: () => text, title: `Receipt ${sale.receiptNo}` });
     },
     async printKitchenTicket(ticket) {
       authorize("sell");
-      return sendJob((o) => kitchenTicketJob(formatKitchenTicket(ticket, { width: o.chars }), o));
+      // Items go to the printer their category is routed to (kitchen, bar). With no routes set, everything goes to the one printer, as before.
+      const parts = splitTicket(routing, ticket);
+      const single = parts.length === 1;
+      const results: { label: string; r: PrintResult }[] = [];
+      for (const part of parts) {
+        const label = single || !part.target || part.target.isDefault ? "KITCHEN" : part.target.name.toUpperCase();
+        const text = (w: number) => formatKitchenTicket(part.ticket, { width: w, label });
+        results.push({ label, r: await sendJob((o) => kitchenTicketJob(text(o.chars), o), { target: part.target, text, title: `${label} ${ticket.token}` }) });
+      }
+      const bad = results.filter((x) => x.r.status === "failed");
+      const none = results.filter((x) => x.r.status === "no_printer");
+      const savedTo = results.map((x) => ("savedTo" in x.r ? x.r.savedTo : undefined)).find(Boolean);
+      if (bad.length > 0) return { status: "failed", message: bad.map((x) => (x.r.status === "failed" ? `${x.label}: ${x.r.message}` : "")).join(" "), ...(savedTo ? { savedTo } : {}) };
+      if (none.length === results.length) return { status: "no_printer", ...(savedTo ? { savedTo } : {}) };
+      if (none.length > 0) return { status: "failed", message: "Some items have no printer to go to. Choose one for them in the printer settings.", ...(savedTo ? { savedTo } : {}) };
+      return { status: "printed" };
     },
     async printStatement(customerId) {
       authorize("khata.use");
       const st = customers.statement(customerId);
       const s = settings.get();
-      return sendJob(
-        (o) => statementJob(formatStatement(st, { storeName: s.storeName, currency: s.currency, locale: s.locale, width: o.chars, footer: s.receiptFooter }), o),
-        { logo: true },
-      );
+      const text = (w: number) => formatStatement(st, { storeName: s.storeName, currency: s.currency, locale: s.locale, width: w, footer: s.receiptFooter });
+      return sendJob((o) => statementJob(text(o.chars), o), { logo: true, text, title: "Statement" });
     },
     async printTestPage(openDrawer) {
       authorize("settings.manage");
@@ -1822,8 +1941,8 @@ export function createHandlers(
     },
     async openCashDrawer() {
       authorize("cash.movement");
-      const cfg = printerConfig.get();
-      if (!isSet(cfg)) return { status: "no_printer" };
+      const cfg = routing.resolve("receipt");
+      if (!cfg) return { status: "no_printer" };
       try {
         await deliver(cfg, drawerKickJob({ pin: cfg.drawerPin, pulseMs: cfg.drawerPulseMs }));
         return { status: "printed" };

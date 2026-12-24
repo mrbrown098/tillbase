@@ -140,7 +140,7 @@ void app.whenReady().then(async () => {
   });
   void stationServer.sync();
   registerIpc(
-    createHandlers(db, "T1", Date.now, { backup, backups, afterRestore, dbPath: path, afterShiftClose: quietBackup, files, reportOutput, ads, updates, appVersion: app.getVersion(), printing: { listSystem }, ownerViewChanged: () => ownerViewServer.sync(), stationsChanged: () => stationServer.sync(), stationServerState: () => ({ listening: stationServer.address(), problem: stationServer.problem() }), ownerViewState: () => ({ listening: ownerViewServer.address(), problem: ownerViewServer.problem() }) }),
+    createHandlers(db, "T1", Date.now, { backup, backups, afterRestore, dbPath: path, afterShiftClose: quietBackup, files, reportOutput, ads, updates, appVersion: app.getVersion(), printing: { listSystem, fallbackDir: join(app.getPath("userData"), "printouts") }, ownerViewChanged: () => ownerViewServer.sync(), stationsChanged: () => stationServer.sync(), stationServerState: () => ({ listening: stationServer.address(), problem: stationServer.problem() }), ownerViewState: () => ({ listening: ownerViewServer.address(), problem: ownerViewServer.problem() }) }),
   );
   createWindow();
 
