@@ -106,3 +106,37 @@ describe("backups screen API", () => {
     await expect(api.backupStatus()).resolves.toBeTruthy();
   });
 });
+
+describe("day-close print and audit filter list", () => {
+  it("prints the day close without a printer set and lists audit actions for the owner only", async () => {
+    const r = await api.printDayClose("2026-03-10");
+    expect(r.status).toBe("no_printer");
+    expect(Array.isArray(await api.auditActions())).toBe(true);
+    await asRole("D-cashier", "cashier");
+    await expect(api.auditActions()).rejects.toThrow(/permission/);
+  });
+});
+
+describe("check my data API", () => {
+  it("is owner-only", async () => {
+    for (const role of ["manager", "cashier"] as const) {
+      await asRole(`C-${role}`, role);
+      await expect(api.checkMyData()).rejects.toThrow(/permission/);
+    }
+  });
+
+  it("returns a plain result and leaves a line in the audit log", async () => {
+    const r = await api.checkMyData();
+    expect(r).toMatchObject({ ok: true, findings: [], summary: "Your data is healthy. Nothing to fix." });
+    const log = await api.listAudit({});
+    expect(log.some((e) => e.action === "data.check" && e.summary === "Checked the data: healthy")).toBe(true);
+  });
+
+  it("reports a problem with the numbers", async () => {
+    const c = await api.createCustomer({ name: "Customer A" });
+    db.prepare("UPDATE customers SET wallet_minor = 900 WHERE id = ?").run(c.id);
+    const r = await api.checkMyData();
+    expect(r.ok).toBe(false);
+    expect(r.findings[0]?.code).toBe("customer_balance_mismatch");
+  });
+});

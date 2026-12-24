@@ -180,3 +180,19 @@ describe("restore drill", () => {
     d.close();
   });
 });
+
+describe("audit filters for the screen", () => {
+  it("filters by entity, one record and words, and lists the kinds of action", () => {
+    audit.record({ userName: "Ayesha", action: "sale.void", entity: "sale", entityId: "s1", summary: "Voided R-1 (100% wrong)" });
+    audit.record({ userName: "Bilal", action: "user.create", entity: "user", entityId: "u1", summary: "Added a cashier" });
+    audit.record({ userName: "Bilal", action: "sale.refund", entity: "sale", entityId: "s2", summary: "Refunded R-2" });
+    expect(audit.list({ entity: "sale" }).map((e) => e.entityId).sort()).toEqual(["s1", "s2"]);
+    expect(audit.list({ entityId: "u1" }).map((e) => e.action)).toEqual(["user.create"]);
+    expect(audit.list({ search: "bilal" })).toHaveLength(2);
+    expect(audit.list({ search: "REFUND" }).map((e) => e.entityId)).toEqual(["s2"]);
+    expect(audit.list({ search: "100%" }).map((e) => e.entityId)).toEqual(["s1"]); // % is a letter here, not a wildcard
+    expect(audit.list({ search: "%" })).toHaveLength(1);
+    expect(audit.list({ search: "x_z" })).toHaveLength(0);
+    expect(audit.actions()).toEqual(["sale.refund", "sale.void", "user.create"]);
+  });
+});

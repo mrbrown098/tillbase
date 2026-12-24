@@ -1,5 +1,6 @@
 import type {
   OwnerViewStatus,
+  DataCheckResult,
   VariantStockView,
   AvailabilityRule,
   AvailabilityRuleInput,
@@ -589,6 +590,7 @@ export type {
   AvailabilityRule, AvailabilityRuleInput, AvailabilityTarget, OwnerViewStatus, VariantStockView, OwnerViewDevice, OwnerViewRequest, OwnerViewResult, SalesTodayView, DayCloseView, TopItemsView, QuoteComponent, Bundle, BundleSlot, BundleChoice, BundleInput, BundleSlotInput, BundleChoiceInput, SaleItemComponent,
   PosCatalog, PosCategory, PosItem, PosBundle, PosBundleSlot, PosBundleChoice, PosOptionGroup, PosOptionValue, PosVariant,
   CatalogCsvAction, CatalogCsvIssue, CatalogCsvResult, CatalogCsvRow, CatalogImportBatch, CatalogUndoResult,
+  DataCheckResult,
 } from "@tillbase/core";
 
 /** The choices on the catalogue import screen. */
@@ -720,6 +722,10 @@ export interface TillbaseApi {
   listAudit(query?: AuditQuery): Promise<AuditEntry[]>;
   /** Everything for one business day, computed in the core. Profit is null unless the user has `finance.view`. Needs `reports.view`. */
   dayCloseReport(date: string): Promise<DayCloseReport>;
+  /** Prints the day-close slip on the receipt printer (profit lines only for people who may see profit). */
+  printDayClose(date: string): Promise<PrintResult>;
+  /** Every kind of action in the audit log, for a filter list. Needs audit.view. */
+  auditActions(): Promise<string[]>;
 
   // ---- Catalogue: categories, option groups, variants, templates, price tools ----
   // Reading needs a signed-in user (the till needs variants and options to sell). Every change needs `products.manage`
@@ -903,6 +909,8 @@ export interface TillbaseApi {
   /** Save the five accountant CSV files for a date range into a folder the person picks. Null if they cancel. */
   exportAccounting(from: string, to: string): Promise<{ folder: string; names: string[] } | null>;
   backupNow(): Promise<string>;
+  /** Read-only health check of the shop's data, in plain words. Owner only (settings.manage). Audited. */
+  checkMyData(): Promise<DataCheckResult>;
 
   // Sponsor line and "is there a newer Tillbase?". Neither sends anything about the shop.
   sponsorBanner(): Promise<AdView | null>;
@@ -1003,7 +1011,7 @@ export const channels: (keyof TillbaseApi)[] = [
   "recentSales",
   "receiptText",
   "refundReceiptText",
-  "voidSale","refundSale","refundableSale","recentRefunds","listAudit","dayCloseReport",
+  "voidSale","refundSale","refundableSale","recentRefunds","listAudit","dayCloseReport","printDayClose","auditActions",
   "listCatalogCategories","saveCatalogCategory","setCatalogCategoryActive","listOptionGroups","saveOptionGroup","setOptionGroupActive",
   "setItemOptionGroups","setCategoryOptionGroups","getItemCatalog","saveItemCatalog","archiveItem","restoreItem","duplicateItem","listVariants",
   "saveVariant","setVariantActive","listItemTemplates","saveItemTemplate","setItemTemplateActive","previewBulkPrice","applyBulkPrice","previewPriceGrid","applyPriceGrid","catalogCsvTemplate","exportCatalogCsv","previewCatalogCsv","importCatalogCsv","lastCatalogImport","undoCatalogImport",
@@ -1032,7 +1040,7 @@ export const channels: (keyof TillbaseApi)[] = [
   "roster","clockIn","clockOut","attendance","addShiftRecord","removeShiftRecord",
   "listEmployees","createEmployee","updateEmployee","giveAdvance",
   "payrollPreview","runPayroll","payPayslip","payslips",
-  "profitAndLoss","backupNow",
+  "profitAndLoss","backupNow","checkMyData",
   "sponsorBanner","openSponsor","appVersion","checkForUpdate","openDownloadPage",
   "backupStatus","chooseBackupFolder","clearBackupFolder","restoreBackup",
   "exportAccounting",

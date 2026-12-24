@@ -53,7 +53,7 @@ export type { ReportCentre, MethodTotal, ProductPerformance, SlowProduct, StockL
 export { buildReportHtml, reportTitles, PDF_FOOTER_TEMPLATE } from "./report-print.js";
 export type { ReportKind, ReportDocInput, ReportShop } from "./report-print.js";
 export { TILLBASE_FOOTER, withTillbaseFooter } from "./branding.js";
-export { formatReceipt, formatStatement, formatKitchenTicket, formatRefundReceipt, baseItemName, itemDetailLines, type ItemDetail } from "./receipt.js";
+export { formatDayClose, formatReceipt, formatStatement, formatKitchenTicket, formatRefundReceipt, baseItemName, itemDetailLines, type ItemDetail } from "./receipt.js";
 export type { ReceiptOptions } from "./receipt.js";
 export { RecipeService } from "./recipes.js";
 export type { Recipe, RecipeLine } from "./recipes.js";
@@ -108,10 +108,10 @@ export {
   statementJob,
   kitchenTicketJob,
   reportJob,
-  drawerKickJob,
+  drawerKickJob, drawerKickBytes,
 } from "./escpos.js";
 export type { PaperMm, Raster, Rgba, JobOptions } from "./escpos.js";
-export { PrinterConfigService, defaultPrinterConfig } from "./printer.js";
+export { PrinterConfigService, defaultPrinterConfig, printerTestJob } from "./printer.js";
 export type { PrinterConfig } from "./printer.js";
 export {
   BusinessProfileService,
@@ -147,3 +147,6 @@ export {
 export { loadQuoteContext, quoteLine } from "./pricing/context.js";
 export * from "./owner-view.js";
 export * from "./pre-update-backup.js";
+
+export * from "./data-check.js";
+export * from "./system-print.js";

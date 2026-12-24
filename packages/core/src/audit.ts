@@ -32,6 +32,12 @@ export interface AuditQuery {
   to?: string;
   action?: string;
   userId?: string;
+  /** Only entries about this kind of thing, e.g. "sale", "user". */
+  entity?: string;
+  /** Only entries about this one record (needs nothing else). */
+  entityId?: string;
+  /** Words to find in the summary, the person's name or the action (not case sensitive). */
+  search?: string;
   limit?: number;
   beforeSeq?: number;
 }
@@ -80,6 +86,11 @@ export class AuditService {
   }
 
   /** Newest first. `from` and `to` are business days, inclusive. */
+  /** The kinds of action that appear in the trail, for a filter list. */
+  actions(): string[] {
+    return (this.db.prepare("SELECT DISTINCT action FROM audit_log ORDER BY action").all() as { action: string }[]).map((r) => r.action);
+  }
+
   list(q: AuditQuery = {}): AuditEntry[] {
     const where: string[] = [];
     const args: (string | number)[] = [];
@@ -100,6 +111,19 @@ export class AuditService {
     if (q.userId) {
       where.push("user_id = ?");
       args.push(q.userId);
+    }
+    if (q.entity) {
+      where.push("entity = ?");
+      args.push(q.entity);
+    }
+    if (q.entityId) {
+      where.push("entity_id = ?");
+      args.push(q.entityId);
+    }
+    if (q.search?.trim()) {
+      const like = `%${q.search.trim().slice(0, 100).replace(/[\\%_]/g, "\\$&")}%`;
+      where.push("(summary LIKE ? ESCAPE '\\' OR user_name LIKE ? ESCAPE '\\' OR action LIKE ? ESCAPE '\\')");
+      args.push(like, like, like);
     }
     if (q.beforeSeq !== undefined) {
       where.push("seq < ?");

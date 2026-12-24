@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import type { Permission } from "@tillbase/core";
 import { isModuleShown, productsLabelFor, type ModuleId } from "@tillbase/core/business";
 import { api } from "./api";
+import { AuditLog } from "./AuditLog";
+import { DayClose } from "./DayClose";
 import { Backups } from "./Backups";
 import { Checkout } from "./Checkout";
 import { useApp } from "./context";
@@ -67,6 +69,7 @@ const groups: { title: string; tabs: Tab[] }[] = [
   {
     title: "Business",
     tabs: [
+      { id: "dayclose", label: "Day close", needs: "reports.view", icon: "M8 3v3M16 3v3M4 8h16M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM9 14l2 2 4-4" },
       { id: "money", label: "Money", needs: "finance.view", icon: "M12 3v18M16 7.5C15 6.5 13.7 6 12 6c-2 0-3.5 1-3.5 2.5S10 11 12 11.5s3.5 1 3.5 2.5S14 17 12 17c-1.7 0-3-.5-4-1.5" },
       { id: "team", module: "team", label: "Team and wages", needs: "attendance.manage", icon: "M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 19a5 5 0 0 1 10 0M16 8h5M16 12h5M16 16h3" },
       { id: "staff", label: "Staff", needs: "users.manage", icon: "M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6l7-3z" },
@@ -77,6 +80,8 @@ const groups: { title: string; tabs: Tab[] }[] = [
     tabs: [
       { id: "settings", label: "Settings", needs: "settings.manage", icon: "M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M6 14v6" },
       { id: "phoneview", label: "Phone view", needs: "settings.manage", icon: "M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM11 18h2" },
+
+      { id: "audit", label: "Audit log", needs: "audit.view", icon: "M9 4h6l1 2h3v14H5V6h3l1-2zM9 12h6M9 16h4" },
       { id: "backups", label: "Backups", needs: "settings.manage", icon: "M12 3v12M7 10l5 5 5-5M4 19h16" },
     ],
   },
@@ -237,6 +242,7 @@ function Shell() {
         {active === "customers" && <Customers />}
         {active === "shift" && <ShiftScreen />}
         {active === "sales" && <Sales />}
+        {active === "dayclose" && <DayClose />}
         {active === "money" && <Money />}
         {active === "products" && <Products />}
         {active === "purchases" && <Purchases />}
@@ -246,6 +252,8 @@ function Shell() {
         {active === "staff" && <Staff />}
         {active === "settings" && <Settings />}
         {active === "phoneview" && <OwnerViewSettings />}
+
+        {active === "audit" && <AuditLog />}
         {active === "backups" && <Backups />}
       </main>
       {changingPin && <ChangeOwnPin onClose={() => setChangingPin(false)} />}

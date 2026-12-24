@@ -161,3 +161,26 @@ describe("sessions end", () => {
     expect(code(g.handle({ op: "salesToday", session }, "p"))).toBe("UNAUTHORIZED");
   });
 });
+
+describe("tunnel traffic has its own shared limit", () => {
+  const wrongToken = (i: number) => `tbov1.00000000-0000-0000-0000-${String(i).padStart(12, "0")}.aaaaaaaaaaaaaaaaaaaaaaaa`;
+  const bad = (i: number, headers: Record<string, string>) => http("/api/owner/signIn", { deviceToken: wrongToken(i) }, headers);
+
+  it("30 wrong tries from many addresses through the tunnel lock the tunnel, not the phones on the shop's own network", async () => {
+    await api.setOwnerViewTunnel(HOST, 8, 120);
+    await server.sync();
+    for (let i = 0; i < 30; i++) await bad(i, tunnel(`198.51.100.${i + 1}`));
+    // Another phone, new to the tunnel: held back.
+    expect((await bad(99, tunnel("203.0.113.9"))).status).toBe(429);
+    // A phone talking directly (shop WiFi, or this computer): not affected.
+    expect((await bad(98, {})).status).toBe(401);
+  }, 60_000);
+  it("and the other way round: wrong tries on the direct side do not lock the tunnel", async () => {
+    await api.setOwnerViewTunnel(HOST, 8, 120);
+    await server.sync();
+    const gw = createOwnerViewGateway(db);
+    for (let i = 0; i < 30; i++) gw.handle({ op: "signIn", deviceToken: wrongToken(i) }, `192.168.1.${i + 1}`);
+    expect(gw.handle({ op: "signIn", deviceToken: wrongToken(1) }, "192.168.1.200")).toMatchObject({ ok: false, code: "RATE_LIMITED" });
+    expect(gw.handle({ op: "signIn", deviceToken: wrongToken(2) }, "tunnel:198.51.100.7")).toMatchObject({ ok: false, code: "UNAUTHORIZED" });
+  }, 60_000);
+});

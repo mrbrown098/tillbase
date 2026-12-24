@@ -9,7 +9,12 @@ import { migrate } from "./migrations.js";
 export function openDatabase(path = ":memory:"): Db {
   const db = new Database(path);
   db.pragma("foreign_keys = ON");
-  if (path !== ":memory:") db.pragma("journal_mode = WAL");
+  if (path !== ":memory:") {
+    // WAL keeps a half-written sale from ever being visible after a crash. synchronous=FULL makes SQLite
+    // wait for the disk to confirm each commit, so a sale the cashier saw finish survives a power cut.
+    db.pragma("journal_mode = WAL");
+    db.pragma("synchronous = FULL");
+  }
   migrate(db);
   return db;
 }
