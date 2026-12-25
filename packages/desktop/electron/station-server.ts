@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { StationGateway } from "@tillbase/core";
 import { SECURITY, first, isLoopback, originIs, phoneKey, sameOrigin } from "./owner-view-server.js";
 import { stationPage } from "./station-page.js";
+import { MAX_POS_BODY, type StationPosHub } from "./station-pos.js";
 
 /**
  * Stations over HTTP, in this same process (ADR 0001). Off until the owner switches it on in settings.
@@ -15,6 +16,8 @@ import { stationPage } from "./station-page.js";
  */
 export interface StationServerOptions {
   gateway: StationGateway;
+  /** The shop API for counter and office stations (ADR 0002). Without it, /api/pos answers 404. */
+  pos?: StationPosHub;
   config: () => { enabled: boolean; port: number; lan: boolean; tunnelHost?: string | null };
   log?: (line: string) => void;
 }
@@ -23,7 +26,7 @@ const MAX_BODY = 2 * 1024;
 const MAX_STREAMS = 30;
 const TICK_MS = 1_000;
 const PING_EVERY_TICKS = 15;
-const STATUS: Record<string, number> = { DISABLED: 503, BAD_REQUEST: 400, RATE_LIMITED: 429, UNAUTHORIZED: 401, PAIRING_INVALID: 401, FORBIDDEN: 403 };
+const STATUS: Record<string, number> = { DISABLED: 503, BAD_REQUEST: 400, RATE_LIMITED: 429, UNAUTHORIZED: 401, PAIRING_INVALID: 401, FORBIDDEN: 403, NOT_AVAILABLE: 404, REJECTED: 422 };
 const OPS = new Set(["pair", "connect", "me", "board", "changes", "setStatus"]);
 
 interface Stream { res: ServerResponse; session: string; last: number; ticks: number }
@@ -107,6 +110,7 @@ export class StationServer {
       const url = new URL(req.url ?? "/", "http://local");
       const client = via ? via.client : req.socket.remoteAddress ?? "unknown";
       if (url.pathname === "/api/station/events") return this.events(req, res, client);
+      if (url.pathname.startsWith("/api/pos/")) return this.pos(req, res, url.pathname, client);
       if (url.pathname.startsWith("/api/")) return this.api(req, res, url.pathname, client);
       if (req.method !== "GET" && req.method !== "HEAD") return this.json(res, 405, { ok: false, code: "BAD_REQUEST", message: "Not allowed" }, { Allow: "GET, HEAD, POST" });
       const rel = url.pathname === "/" ? "/index.html" : url.pathname;
@@ -154,6 +158,39 @@ export class StationServer {
       const r = this.opts.gateway.handle({ ...body, op: m[1]!, ...(bearer ? { session: bearer[1] } : {}) } as never, key);
       if (r.ok) return this.json(res, 200, r);
       this.json(res, STATUS[r.code] ?? 400, r, r.retryAfterSec ? { "Retry-After": String(Math.ceil(r.retryAfterSec)) } : {});
+    });
+    req.on("error", () => { if (!res.headersSent) this.deny(res, 400, "That request could not be read"); });
+  }
+
+  /** POST /api/pos/<method>: the shop API for a counter or office station. Session in the header only. */
+  private pos(req: IncomingMessage, res: ServerResponse, path: string, key: string): void {
+    const hub = this.opts.pos;
+    const m = /^\/api\/pos\/([A-Za-z]{1,60})$/.exec(path);
+    if (!hub || !m) return this.deny(res, 404, "Unknown request");
+    if (req.method !== "POST") return this.json(res, 405, { ok: false, code: "BAD_REQUEST", message: "Use POST" }, { Allow: "POST" });
+    if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) return this.deny(res, 415, "Send JSON");
+    if (!this.opts.config().enabled) return this.json(res, 503, { ok: false, code: "DISABLED", message: "Stations are switched off on the shop computer" });
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let dead = false;
+    req.on("data", (c: Buffer) => {
+      size += c.length;
+      if (size > MAX_POS_BODY) { dead = true; this.json(res, 413, { ok: false, code: "BAD_REQUEST", message: "Too large" }, { Connection: "close" }); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on("end", () => {
+      if (dead) return;
+      let body: { args?: unknown; requestId?: unknown };
+      try {
+        const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as unknown;
+        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not an object");
+        body = parsed as { args?: unknown; requestId?: unknown };
+      } catch { return this.deny(res, 400, "That request could not be read"); }
+      const bearer = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "");
+      hub.call(bearer?.[1] ?? "", m[1]!, body, key).then((r) => {
+        if (r.ok) return this.json(res, 200, r);
+        this.json(res, STATUS[r.code] ?? 400, r, r.retryAfterSec ? { "Retry-After": String(Math.ceil(r.retryAfterSec)) } : {});
+      }).catch(() => { if (!res.headersSent) this.deny(res, 500, "That request could not be answered"); });
     });
     req.on("error", () => { if (!res.headersSent) this.deny(res, 400, "That request could not be read"); });
   }

@@ -1094,3 +1094,108 @@ export const channels: (keyof TillbaseApi)[] = [
   "getPrinter","setPrinter","listSystemPrinters","printReceipt","printRefundReceipt","printKitchenTicket","printStatement","printTestPage","openCashDrawer",
   "getBusinessProfile","saveBusinessProfile","beginOnboarding","finishOnboarding","restartOnboarding",
 ];
+
+// ---- The same contract over HTTP (ADR 0002) ---------------------------------------------------------------------------------------
+
+/**
+ * The methods a counter or office station may call over HTTP. Everything else answers "not available on a station". What a station
+ * may do among these is narrowed again by its kind and by the signed-in person's role (see `stationAllows` in the core).
+ * Never listed: settings, staff and PINs of others, backups and restore, the audit log, stations and printer setup, owner-view pairing,
+ * updates, first-run setup, "check this computer", and anything that opens a file dialog or takes a path on the shop computer.
+ */
+export const stationApiSurface: (keyof TillbaseApi)[] = [
+  // person
+  "session", "loginUsers", "login", "logout", "changeOwnPin", "getSettings", "appVersion",
+  // selling
+  "listProducts", "posCatalog", "checkout", "recentSales", "receiptText", "refundReceiptText", "voidSale", "refundSale", "refundableSale", "recentRefunds",
+  "lowStock", "getVariantStock", "listVariants", "modifiers",
+  // orders and the kitchen
+  "openOrders", "createOrder", "updateOrder", "addOrderItem", "setOrderItemQty", "removeOrderItem", "sendToKitchen", "kitchenBoard", "setKitchenStatus", "cancelOrder", "payOrder", "splitOrder",
+  // shifts
+  "openShift", "shiftSummary", "cashMovement", "closeShift", "recentShifts",
+  // customers and khata
+  "searchCustomers", "getCustomer", "createCustomer", "updateCustomer", "customerHistory", "customerLedger", "adjustCustomerPoints", "adjustCustomerWallet", "topUpWallet",
+  "getLoyalty", "owingCustomers", "customerStatement", "customerStatementText", "repayCustomer", "setCreditLimit", "writeOffCustomer",
+  // reports
+  "reportCentre", "reportHtml", "salesSummary", "dayCloseReport", "profitAndLoss",
+  // catalogue and stock
+  "createProduct", "updateProduct", "adjustStock", "enableVariantStock", "disableVariantStock", "listItems", "getRecipe", "setRecipe", "recipeCosts",
+  "listCatalogCategories", "saveCatalogCategory", "setCatalogCategoryActive", "listOptionGroups", "saveOptionGroup", "setOptionGroupActive",
+  "setItemOptionGroups", "setCategoryOptionGroups", "getItemCatalog", "saveItemCatalog", "archiveItem", "restoreItem", "duplicateItem", "saveVariant", "setVariantActive",
+  // purchases, expenses, attendance
+  "recordPurchase", "payPurchase", "listPurchases", "payables", "createPurchaseOrder", "listPurchaseOrders", "receivePurchaseOrder", "cancelPurchaseOrder", "supplierNames", "supplierStatement",
+  "expenseCategories", "addExpenseCategory", "addExpense", "voidExpense", "listExpenses",
+  "roster", "clockIn", "clockOut", "attendance", "addShiftRecord", "removeShiftRecord",
+  // printing, through the shop computer's routed printers
+  "printReceipt", "printRefundReceipt", "printKitchenTicket", "printStatement", "printDayClose", "printReport", "openCashDrawer",
+];
+
+/** Methods that only read. The typed client does not attach a request id to these; every other call carries one so a retry cannot run twice. */
+const READS = /^(session|loginUsers|getSettings|appVersion|list[A-Z]|get[A-Z]|search[A-Z]|recent[A-Z]|posCatalog|lowStock|modifiers|openOrders|kitchenBoard|owingCustomers|payables|supplierNames|expenseCategories|receiptText|refundReceiptText|refundableSale|customerHistory|customerLedger|customerStatement|customerStatementText|reportCentre|reportHtml|salesSummary|dayCloseReport|profitAndLoss|shiftSummary|recipeCosts|roster|attendance)/;
+export const isReadMethod = (method: string): boolean => READS.test(method);
+
+/** What the HTTP endpoint answers. `REJECTED` is an ordinary "no" from the shop's rules ("Not enough stock"); the message is the same text the window would show. */
+export type PosErrorCode = "REJECTED" | "NOT_AVAILABLE" | "UNAUTHORIZED" | "FORBIDDEN" | "RATE_LIMITED" | "BAD_REQUEST" | "DISABLED" | "SERVER_UNREACHABLE";
+export type PosResult = { ok: true; data: unknown } | { ok: false; code: PosErrorCode; message: string; retryAfterSec?: number };
+
+export class ApiError extends Error {
+  constructor(public readonly code: PosErrorCode, message: string, public readonly retryAfterSec?: number) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+/** Carries one call to wherever the API runs. Resolves with the data, rejects with an Error (an `ApiError` when the transport knows why). */
+export type ApiTransport = (method: string, args: unknown[], requestId: string | undefined) => Promise<unknown>;
+
+/** A `TillbaseApi` whose every method goes through `transport`. A call that changes something gets a request id, kept across `retries`. */
+export function createRemoteApi(transport: ApiTransport, opts: { newId?: () => string } = {}): TillbaseApi {
+  const newId = opts.newId ?? (() => `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`);
+  const api = {} as Record<string, (...args: unknown[]) => Promise<unknown>>;
+  for (const name of stationApiSurface) {
+    api[name] = (...args: unknown[]) => transport(name, args, isReadMethod(name) ? undefined : newId());
+  }
+  return new Proxy(api, {
+    // Not "then": an awaited API object must not look like a promise.
+    get: (t, k) => (typeof k === "string" && k !== "then" && !(k in t) ? () => Promise.reject(new ApiError("NOT_AVAILABLE", "That is not available on this screen")) : t[k as string]),
+  }) as unknown as TillbaseApi;
+}
+
+/** The slice of `fetch` the HTTP transport needs, so it runs in a browser, in Node 22 and in tests. */
+export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body: string }) => Promise<{ status: number; json(): Promise<unknown> }>;
+
+/**
+ * POST /api/pos/<method>. `session` returns the current station session (or null). A failed connection becomes SERVER_UNREACHABLE in words a
+ * shop owner can act on. Nothing is queued: a sale that did not reach the shop computer was not made.
+ * A call that changes something is tried again once on a dropped connection, with the same request id, so it cannot be applied twice.
+ */
+export function createHttpTransport(opts: { baseUrl: string; session: () => string | null; fetch: FetchLike }): ApiTransport {
+  const unreachable = () => new ApiError("SERVER_UNREACHABLE", "Cannot reach the shop computer. Check that it is on and that this device is on the same network.");
+  return async (method, args, requestId) => {
+    const send = async (): Promise<PosResult> => {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      const s = opts.session();
+      if (s) headers.Authorization = `Bearer ${s}`;
+      let r: { status: number; json(): Promise<unknown> };
+      try {
+        r = await opts.fetch(`${opts.baseUrl.replace(/\/+$/, "")}/api/pos/${encodeURIComponent(method)}`, { method: "POST", headers, body: JSON.stringify({ args, ...(requestId ? { requestId } : {}) }) });
+      } catch {
+        throw unreachable();
+      }
+      try {
+        return (await r.json()) as PosResult;
+      } catch {
+        throw new ApiError("BAD_REQUEST", "The shop computer sent an answer this screen could not read. Update the app on both.");
+      }
+    };
+    let res: PosResult;
+    try {
+      res = await send();
+    } catch (e) {
+      if (!requestId || !(e instanceof ApiError) || e.code !== "SERVER_UNREACHABLE") throw e;
+      res = await send(); // the first answer may have been lost after the shop computer did the work: the same id gets the same answer
+    }
+    if (res.ok) return res.data;
+    throw new ApiError(res.code, res.message, res.retryAfterSec);
+  };
+}

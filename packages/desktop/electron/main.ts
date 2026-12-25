@@ -11,7 +11,8 @@ import { createHandlers } from "./handlers.js";
 import { createOwnerViewGateway } from "./owner-view.js";
 import { OwnerViewServer } from "./owner-view-server.js";
 import { StationServer } from "./station-server.js";
-import { OwnerViewService, StationGateway, StationService } from "@tillbase/core";
+import { StationPosHub } from "./station-pos.js";
+import { OwnerViewService, StationGateway, StationService, UserService } from "@tillbase/core";
 
 const devServerUrl = process.env.VITE_DEV_SERVER_URL;
 
@@ -131,17 +132,25 @@ void app.whenReady().then(async () => {
     log: (line) => console.log(line),
   });
   void ownerViewServer.sync();
-  // Stations (kitchen screens and so on): nothing listens until the owner switches it on in settings.
+  // Stations (kitchen screens, counters, offices): nothing listens until the owner switches it on in settings.
   const stationSettings = new StationService(db);
-  const stationServer = new StationServer({
-    gateway: new StationGateway(db),
+  const stationGateway = new StationGateway(db);
+  const sharedUsers = new UserService(db, Date.now); // one lock-out table for the window and every station connection
+  let stationServer: StationServer;
+  const handlerHooks = () => ({ backup, backups, afterRestore, dbPath: path, afterShiftClose: quietBackup, files, reportOutput, ads, updates, appVersion: app.getVersion(), printing: { listSystem, fallbackDir: join(app.getPath("userData"), "printouts") }, ownerViewChanged: () => ownerViewServer.sync(), stationsChanged: () => stationServer.sync(), stationServerState: () => ({ listening: stationServer.address(), problem: stationServer.problem() }), ownerViewState: () => ({ listening: ownerViewServer.address(), problem: ownerViewServer.problem() }), users: sharedUsers });
+  const pos = new StationPosHub({
+    gateway: stationGateway,
+    // A station connection gets the same handlers as the window, narrowed by the station's ceiling (ADR 0002). It cannot reach the file dialogs, the updater or the backup folder picker.
+    makeHandlers: (station) => createHandlers(db, "T1", Date.now, { ...handlerHooks(), files: undefined, reportOutput: undefined, ads: undefined, updates: undefined, afterRestore: undefined, station }),
+  });
+  stationServer = new StationServer({
+    gateway: stationGateway,
+    pos,
     config: () => stationSettings.config(),
     log: (line) => console.log(line),
   });
   void stationServer.sync();
-  registerIpc(
-    createHandlers(db, "T1", Date.now, { backup, backups, afterRestore, dbPath: path, afterShiftClose: quietBackup, files, reportOutput, ads, updates, appVersion: app.getVersion(), printing: { listSystem, fallbackDir: join(app.getPath("userData"), "printouts") }, ownerViewChanged: () => ownerViewServer.sync(), stationsChanged: () => stationServer.sync(), stationServerState: () => ({ listening: stationServer.address(), problem: stationServer.problem() }), ownerViewState: () => ({ listening: ownerViewServer.address(), problem: ownerViewServer.problem() }) }),
-  );
+  registerIpc(createHandlers(db, "T1", Date.now, handlerHooks()));
   createWindow();
 
   app.on("activate", () => {

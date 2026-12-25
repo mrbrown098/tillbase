@@ -158,3 +158,4 @@ export * from "./device-print.js";
 export * from "./pdf-text.js";
 export * from "./print-routing.js";
 export * from "./computer-check.js";
+export { FailureLimiter } from "./device-auth.js";

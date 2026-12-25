@@ -14,6 +14,9 @@ import {
   AvailabilityService,
   OwnerViewService,
   StationService,
+  stationAllows,
+  type StationListKind,
+  type Role,
   KitchenFeed,
   PrintRouting,
   splitTicket,
@@ -131,6 +134,13 @@ export function createHandlers(
     /** Where the phone view is really listening now, and why it could not start, if that is so. */
     /** Called after the owner changes the station settings, so the listener can start, stop or move. */
     stationsChanged?: () => void | Promise<void>;
+    /**
+     * Set for the handler set of one station connection (ADR 0002). Every permission check then needs the station's ceiling as well as the
+     * person's role, audit lines name the station, and print jobs are routed for it.
+     */
+    station?: { id: string; name: string; kind: StationListKind };
+    /** One account service shared by every handler set, so a PIN lock-out cannot be escaped by connecting again. */
+    users?: UserService;
     stationServerState?: () => { listening: { host: string; port: number } | null; problem: string | null };
     ownerViewState?: () => { listening: { host: string; port: number } | null; problem: string | null };
     /** Sponsor line and update check, supplied by the Electron main process (tests pass fakes). */
@@ -207,7 +217,7 @@ export function createHandlers(
   const sales = new SaleService(db, receiptPrefix, clock);
   const reports = new ReportService(db);
   const settings = new SettingsService(db);
-  const users = new UserService(db, now);
+  const users = hooks.users ?? new UserService(db, now);
   const shifts = new ShiftService(db, clock);
   const recipes = new RecipeService(db);
   const purchases = new PurchaseService(db, clock);
@@ -223,8 +233,12 @@ export function createHandlers(
   const refunds = new RefundService(db, clock);
   const audit = new AuditService(db, clock);
   /** Write one line of the audit trail. Call it inside the transaction of the thing it describes. */
+  const record = (e: AuditInput) =>
+    audit.record(hooks.station ? { ...e, summary: `${e.summary} (at ${hooks.station.name})`, detail: { ...(e.detail ?? {}), station: hooks.station.id } } : e);
   const note = (user: User | null, e: Omit<AuditInput, "userId" | "userName">) =>
-    audit.record({ ...e, userId: user?.id ?? null, userName: user?.name ?? null });
+    record({ ...e, userId: user?.id ?? null, userName: user?.name ?? null });
+  /** A person's permission, narrowed by the station's ceiling when this is a station connection. */
+  const allowed = (role: Role, permission: Permission) => can(role, permission) && (!hooks.station || stationAllows(hooks.station.kind, role, permission));
   /** One entry for a settings change, listing only the values that changed (an image is noted, not stored). */
   const noteSettings = (user: User | null, before: Record<string, unknown>, after: Record<string, unknown>, what = "Settings") => {
     const changed: Record<string, { from: unknown; to: unknown }> = {};
@@ -297,7 +311,7 @@ export function createHandlers(
       throw new Error("Please sign in");
     }
     current = fresh;
-    if (permission && !can(fresh.role, permission)) {
+    if (permission && !allowed(fresh.role, permission)) {
       throw new Error("You do not have permission to do that");
     }
     return fresh;
@@ -358,7 +372,7 @@ export function createHandlers(
   };
 
   const view = (summary: ReturnType<ShiftService["summary"]>, user: User): ShiftSummaryView => {
-    const reveal = can(user.role, "reports.view") || summary.shift.status === "closed";
+    const reveal = allowed(user.role, "reports.view") || summary.shift.status === "closed";
     return { ...summary, expectedCashMinor: reveal ? summary.expectedCashMinor : null };
   };
 
@@ -427,7 +441,7 @@ export function createHandlers(
   };
 
   const sendJob = async (build: (o: JobOptions & { chars: number }) => Uint8Array, opts: JobOpts = {}): Promise<PrintResult> => {
-    const target = opts.target !== undefined ? opts.target : routing.resolve(opts.kind ?? "receipt", { stationId: opts.stationId });
+    const target = opts.target !== undefined ? opts.target : routing.resolve(opts.kind ?? "receipt", { stationId: opts.stationId ?? hooks.station?.id });
     const s = settings.get();
     const paperMm = opts.paperMm ?? target?.paperMm ?? paperForWidth(s.receiptWidth);
     // With the PDF fallback on, a slip nobody could print is kept as a file so it is not lost.
@@ -823,7 +837,7 @@ export function createHandlers(
           shiftId: shift.id,
           userId: user.id,
           cashier: user.name,
-          allowPriceOverride: can(user.role, "price.override"),
+          allowPriceOverride: allowed(user.role, "price.override"),
           trustedPrices: false,
         });
         const discounts = input.lines
@@ -949,7 +963,7 @@ export function createHandlers(
       // Anyone selling may see the shift currently open (they are working on it);
       // other people's past shifts are for managers and owners.
       const isCurrent = summary.shift.status === "open";
-      if (!isCurrent && summary.shift.userId !== user.id && !can(user.role, "shifts.manage_all")) {
+      if (!isCurrent && summary.shift.userId !== user.id && !allowed(user.role, "shifts.manage_all")) {
         throw new Error("You do not have permission to do that");
       }
       return view(summary, user);
@@ -966,12 +980,12 @@ export function createHandlers(
     async closeShift(countedCashMinor, note) {
       const user = authorize("sell");
       const shift = openShiftOrThrow();
-      if (shift.userId !== user.id && !can(user.role, "shifts.manage_all")) {
+      if (shift.userId !== user.id && !allowed(user.role, "shifts.manage_all")) {
         throw new Error("Only the person who opened the shift, or a manager, can close it");
       }
       const closed = db.transaction(() => {
         const sum = shifts.close(shift.id, countedCashMinor, note);
-        audit.record({
+        record({
           userId: user.id,
           userName: user.name,
           action: "shift.close",
@@ -1324,11 +1338,11 @@ export function createHandlers(
     // Items already sent to the kitchen can only be changed by someone who may void.
     async setOrderItemQty(itemId, qty) {
       const user = authorize("sell");
-      return orders.setItemQty(itemId, qty, { allowSent: can(user.role, "void") });
+      return orders.setItemQty(itemId, qty, { allowSent: allowed(user.role, "void") });
     },
     async removeOrderItem(itemId) {
       const user = authorize("sell");
-      return orders.removeItem(itemId, { allowSent: can(user.role, "void") });
+      return orders.removeItem(itemId, { allowSent: allowed(user.role, "void") });
     },
     async sendToKitchen(orderId) {
       authorize("sell");
@@ -1346,7 +1360,7 @@ export function createHandlers(
       const user = authorize("sell");
       const o = orders.get(orderId);
       // Food that is already being made is a loss, so cancelling it needs a manager.
-      if (o?.items.some((i) => i.sent) && !can(user.role, "void")) {
+      if (o?.items.some((i) => i.sent) && !allowed(user.role, "void")) {
         throw new Error("That order is already in the kitchen. Ask a manager to cancel it");
       }
       return orders.cancel(orderId, reason);
@@ -1382,7 +1396,7 @@ export function createHandlers(
     },
     async customerHistory(id) {
       const user = authorize("customers.manage");
-      return customers.history(id, can(user.role, "customers.view_spend"));
+      return customers.history(id, allowed(user.role, "customers.view_spend"));
     },
     async customerLedger(id) {
       authorize("customers.manage");
@@ -1665,12 +1679,12 @@ export function createHandlers(
     // ---- Money in and out -----------------------------------------------
     async dayCloseReport(date) {
       const user = authorize("reports.view");
-      return dayClose.report(date, { includeProfit: can(user.role, "finance.view") });
+      return dayClose.report(date, { includeProfit: allowed(user.role, "finance.view") });
     },
 
     async printDayClose(date) {
       const user = authorize("reports.view");
-      const report = dayClose.report(date, { includeProfit: can(user.role, "finance.view") });
+      const report = dayClose.report(date, { includeProfit: allowed(user.role, "finance.view") });
       const s = settings.get();
       const text = (w: number) => formatDayClose(report, { storeName: s.storeName, currency: s.currency, locale: s.locale, width: w });
       return sendJob((o) => statementJob(text(o.chars), o), { logo: true, kind: "report", text, title: "Day close" });
@@ -1705,7 +1719,7 @@ export function createHandlers(
     async checkForUpdate(force?: boolean) {
       // Only people who run the shop need to hear about new versions.
       const who = authorize();
-      if (!can(who.role, "settings.manage")) return null;
+      if (!allowed(who.role, "settings.manage")) return null;
       return hooks.updates ? hooks.updates.check(force === true) : null;
     },
     async openDownloadPage() {
