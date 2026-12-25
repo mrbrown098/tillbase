@@ -61,6 +61,8 @@ export interface OrderItem {
   components: { slotId: string; slotName: string; choiceId: string; name: string; variantName: string | null; qtyPerUnit: number; upchargeMinor: number }[];
   note: string | null;
   sent: boolean;
+  /** Where this item is in the kitchen: its own status, or the order's while it has none. Null until it is sent. */
+  kitchenStatus: KitchenStatus | null;
   /** qty x (price + add-ons), before tax. */
   lineMinor: number;
 }
@@ -356,6 +358,7 @@ export class OrderService {
   removeItem(itemId: string, opts: { allowSent?: boolean } = {}): Order {
     const it = this.mustItem(itemId, opts.allowSent);
     this.db.prepare("DELETE FROM order_items WHERE id = ?").run(itemId);
+    this.deriveKitchen(it.order_id);
     return this.mustGet(it.order_id);
   }
 
@@ -366,12 +369,14 @@ export class OrderService {
     if (fresh.length === 0) throw new Error("Nothing new to send to the kitchen");
     const now = this.clock().toISOString();
     this.db.transaction(() => {
-      const mark = this.db.prepare("UPDATE order_items SET sent_at = ? WHERE id = ?");
+      // Items already sent keep the progress they had; only the new ones start at "new".
+      this.db.prepare("UPDATE order_items SET kitchen_status = ? WHERE order_id = ? AND sent_at IS NOT NULL AND kitchen_status IS NULL").run(o.kitchenStatus ?? "new", orderId);
+      const mark = this.db.prepare("UPDATE order_items SET sent_at = ?, kitchen_status = 'new' WHERE id = ?");
       for (const i of fresh) mark.run(now, i.id);
       // New items put a finished order back in the queue.
       this.db
-        .prepare("UPDATE orders SET sent_at = COALESCE(sent_at, ?), kitchen_status = 'new' WHERE id = ?")
-        .run(now, orderId);
+        .prepare("UPDATE orders SET sent_at = COALESCE(sent_at, ?), kitchen_status = 'new', kitchen_changed_at = ? WHERE id = ?")
+        .run(now, now, orderId);
     })();
     // A choice that takes an ingredient out is printed as a removal ("- No onion"), so the kitchen does not add it.
     const modeOf = new Map(
@@ -395,13 +400,51 @@ export class OrderService {
     };
   }
 
+  /** Set the whole order (every item that was sent) to one status. */
   setKitchenStatus(orderId: string, status: KitchenStatus): Order {
     if (!kitchenStatuses.includes(status)) throw new Error("Unknown kitchen status");
     const o = this.mustGet(orderId);
     if (o.status === "cancelled") throw new Error("That order was cancelled");
     if (!o.sentAt) throw new Error("That order has not been sent to the kitchen");
-    this.db.prepare("UPDATE orders SET kitchen_status = ? WHERE id = ?").run(status, orderId);
+    this.db.transaction(() => {
+      this.db.prepare("UPDATE order_items SET kitchen_status = ? WHERE order_id = ? AND sent_at IS NOT NULL").run(status, orderId);
+      this.db.prepare("UPDATE orders SET kitchen_status = ?, kitchen_changed_at = ? WHERE id = ?").run(status, this.clock().toISOString(), orderId);
+    })();
     return this.mustGet(orderId);
+  }
+
+  /**
+   * Set some items of an order (only items that were sent) to a status. The order's own status becomes the least advanced of its
+   * sent items, so it is "ready" only when everything is ready and "served" only when everything is served.
+   */
+  setItemKitchenStatus(orderId: string, itemIds: string[], status: KitchenStatus): Order {
+    if (!kitchenStatuses.includes(status)) throw new Error("Unknown kitchen status");
+    const o = this.mustGet(orderId);
+    if (o.status === "cancelled") throw new Error("That order was cancelled");
+    if (!o.sentAt) throw new Error("That order has not been sent to the kitchen");
+    const ids = [...new Set(itemIds)];
+    if (ids.length === 0) throw new Error("Choose at least one item");
+    this.db.transaction(() => {
+      const upd = this.db.prepare("UPDATE order_items SET kitchen_status = ? WHERE id = ? AND order_id = ? AND sent_at IS NOT NULL");
+      for (const id of ids) {
+        if (upd.run(status, id, orderId).changes !== 1) throw new Error("One of those items is not on this order, or was not sent to the kitchen");
+      }
+      this.deriveKitchen(orderId);
+    })();
+    return this.mustGet(orderId);
+  }
+
+  /** The order's kitchen status is the least advanced of its sent items. Items without their own status follow the order. */
+  private deriveKitchen(orderId: string): void {
+    const o = this.db.prepare("SELECT kitchen_status FROM orders WHERE id = ?").get(orderId) as { kitchen_status: KitchenStatus | null } | undefined;
+    if (!o || !o.kitchen_status) return;
+    const rows = this.db.prepare("SELECT kitchen_status FROM order_items WHERE order_id = ? AND sent_at IS NOT NULL").all(orderId) as { kitchen_status: KitchenStatus | null }[];
+    if (rows.length === 0) return;
+    let low = kitchenStatuses.length - 1;
+    for (const r of rows) low = Math.min(low, kitchenStatuses.indexOf(r.kitchen_status ?? o.kitchen_status));
+    const next = kitchenStatuses[low]!;
+    if (next !== o.kitchen_status) this.db.prepare("UPDATE orders SET kitchen_status = ?, kitchen_changed_at = ? WHERE id = ?").run(next, this.clock().toISOString(), orderId);
+    else this.db.prepare("UPDATE orders SET kitchen_changed_at = ? WHERE id = ?").run(this.clock().toISOString(), orderId);
   }
 
   /** What the kitchen still has to make or hand over, oldest first. */
@@ -590,16 +633,18 @@ export class OrderService {
         )
         .run(newId, date, token, o.type, o.tableLabel, o.customerName, o.customerPhone, o.deliveryAddress, userId, now, orderId, o.customerId);
 
-      const raw = this.db.prepare("SELECT note, modifiers, sent_at FROM order_items WHERE id = ?");
+      // Sent items keep their own progress when they move to the new bill.
+      this.db.prepare("UPDATE order_items SET kitchen_status = ? WHERE order_id = ? AND sent_at IS NOT NULL AND kitchen_status IS NULL").run(o.kitchenStatus ?? "new", orderId);
+      const raw = this.db.prepare("SELECT note, modifiers, sent_at, kitchen_status FROM order_items WHERE id = ?");
       for (const { item, qty, whole } of plan) {
         if (whole) {
           this.db.prepare("UPDATE order_items SET order_id = ? WHERE id = ?").run(newId, item.id);
         } else {
-          const r = raw.get(item.id) as { note: string | null; modifiers: string; sent_at: string | null };
+          const r = raw.get(item.id) as { note: string | null; modifiers: string; sent_at: string | null; kitchen_status: KitchenStatus | null };
           this.db.prepare("UPDATE order_items SET qty = ? WHERE id = ?").run(tidy(item.qty - qty), item.id);
           this.db
-            .prepare("INSERT INTO order_items (id, order_id, product_id, qty, note, modifiers, sent_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-            .run(randomUUID(), newId, item.productId, qty, r.note, r.modifiers, r.sent_at);
+            .prepare("INSERT INTO order_items (id, order_id, product_id, qty, note, modifiers, sent_at, kitchen_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+            .run(randomUUID(), newId, item.productId, qty, r.note, r.modifiers, r.sent_at, r.kitchen_status);
         }
       }
 
@@ -613,7 +658,10 @@ export class OrderService {
       const originalKeepsSent = o.items.some((i) => i.sent && !movedWhole.has(i.id));
       if (!originalKeepsSent && o.sentAt) {
         this.db.prepare("UPDATE orders SET sent_at = NULL, kitchen_status = NULL WHERE id = ?").run(orderId);
+      } else if (originalKeepsSent) {
+        this.deriveKitchen(orderId);
       }
+      if (newHasSent) this.deriveKitchen(newId);
 
       return { original: this.mustGet(orderId), created: this.mustGet(newId) };
     })();
@@ -706,13 +754,14 @@ export class OrderService {
     const rows = this.db
       .prepare(
         `SELECT oi.id, oi.product_id AS pid, p.name, p.price_minor AS price, oi.qty, oi.note, oi.modifiers, oi.sent_at,
-                oi.variant_id, oi.variant_name, oi.options_json, oi.pricing_json, oi.components_json
+                oi.variant_id, oi.variant_name, oi.options_json, oi.pricing_json, oi.components_json, oi.kitchen_status AS item_status
            FROM order_items oi JOIN products p ON p.id = oi.product_id
           WHERE oi.order_id = ? ORDER BY oi.rowid`,
       )
       .all(r.id) as {
         id: string; pid: string; name: string; price: number; qty: number; note: string | null; modifiers: string; sent_at: string | null;
         variant_id: string | null; variant_name: string | null; options_json: string; pricing_json: string | null; components_json: string | null;
+        item_status: KitchenStatus | null;
       }[];
     const items: OrderItem[] = rows.map((x) => {
       const mods = (JSON.parse(x.modifiers) as ModSnap[]).map((m) => ({ id: m.id, name: m.name, priceMinor: m.priceMinor }));
@@ -732,7 +781,9 @@ export class OrderService {
       return {
         id: x.id, productId: x.pid, name: x.name, qty: x.qty, unitPriceMinor: base,
         modifiers: mods, variantId: x.variant_id, variantName: x.variant_name, options, components,
-        note: x.note, sent: x.sent_at !== null, lineMinor: Math.round(unit * x.qty),
+        note: x.note, sent: x.sent_at !== null,
+        kitchenStatus: x.sent_at === null ? null : (x.item_status ?? r.kitchen_status),
+        lineMinor: Math.round(unit * x.qty),
       };
     });
     return {

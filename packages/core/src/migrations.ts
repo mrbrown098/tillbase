@@ -1037,6 +1037,21 @@ export const migrations: Migration[] = [
       CREATE UNIQUE INDEX idx_print_routes_key ON print_routes(job_kind, COALESCE(station_id, ''), COALESCE(category_id, ''));
     `,
   },
+  {
+    // Kitchen status per item (ADR 0001, follow-up): a bar can finish its drinks while the kitchen is still cooking.
+    // order_items.kitchen_status NULL means "follows the order", which is every row that exists today, so nothing changes for them.
+    // The order's own kitchen_status is kept as the least advanced of its sent items. kitchen_changed_at lets a screen offer "recall".
+    version: 26,
+    sql: `
+      ALTER TABLE order_items ADD COLUMN kitchen_status TEXT CHECK (kitchen_status IS NULL OR kitchen_status IN ('new','preparing','ready','served'));
+      ALTER TABLE orders ADD COLUMN kitchen_changed_at TEXT;
+      CREATE TRIGGER trg_kitchen_events_item_status AFTER UPDATE OF kitchen_status ON order_items
+      WHEN OLD.kitchen_status IS NOT NEW.kitchen_status
+      BEGIN
+        INSERT INTO kitchen_events (order_id, kitchen_status, at) VALUES (NEW.order_id, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+      END;
+    `,
+  },
 ];
 
 /** Apply any migrations that have not run yet. Safe to call on every start. */

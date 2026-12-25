@@ -14,7 +14,11 @@ import { StationService, stationAllows, type Station, type StationListKind } fro
  *   me       { session }                  -> { station }
  *   board    { session }                  -> KitchenBoard             (kitchen and bar stations; counters can see it too)
  *   changes  { session, since }           -> { cursor, changed }
- *   setStatus{ session, orderId, status } -> { token, from, to }
+ *   setStatus{ session, orderId, status } -> { token, from, to }        (every line this station can see)
+ *   itemStatus{ session, orderId, itemIds, status } -> { token, from, to } (chosen lines only)
+ *   bump     { session, orderId }         -> { token, from, to }       (served: the ticket leaves this screen)
+ *   recent   { session }                  -> KitchenBoard              (tickets this screen bumped lately)
+ *   recall   { session, orderId }         -> { token, from, to }       (a bumped ticket comes back as ready)
  *
  * A removed station, or one paired again, is cut off on its next request. The station's kind decides what it may do; a station with
  * nobody signed in is a kitchen or bar screen only. Counter and office stations can connect and say who they are, but the rest of
@@ -27,7 +31,11 @@ export type StationRequest =
   | { op: "me"; session: string }
   | { op: "board"; session: string }
   | { op: "changes"; session: string; since: number }
-  | { op: "setStatus"; session: string; orderId: string; status: KitchenStatus };
+  | { op: "setStatus"; session: string; orderId: string; status: KitchenStatus }
+  | { op: "itemStatus"; session: string; orderId: string; itemIds: string[]; status: KitchenStatus }
+  | { op: "bump"; session: string; orderId: string }
+  | { op: "recent"; session: string }
+  | { op: "recall"; session: string; orderId: string };
 
 export type StationErrorCode = "DISABLED" | "BAD_REQUEST" | "RATE_LIMITED" | "UNAUTHORIZED" | "PAIRING_INVALID" | "FORBIDDEN";
 export type StationResult = { ok: true; data: unknown } | { ok: false; code: StationErrorCode; message: string; retryAfterSec?: number };
@@ -80,7 +88,7 @@ export class StationGateway {
       switch (req.op) {
         case "pair": return this.pair(req, key);
         case "connect": return this.connect(req, key);
-        case "me": case "board": case "changes": case "setStatus": return this.use(req, key);
+        case "me": case "board": case "changes": case "setStatus": case "itemStatus": case "bump": case "recent": case "recall": return this.use(req, key);
         default: return bad("BAD_REQUEST", "Unknown request");
       }
     } catch {
@@ -156,21 +164,41 @@ export class StationGateway {
     // A device with nobody signed in. Counters and offices need a person, and that part is not in this gateway yet.
     if (!stationAllows(st.kind, null, "kitchen.view")) return bad("FORBIDDEN", "This kind of station cannot use the kitchen screen");
     if (req.op === "board") return { ok: true, data: this.feed.board(st.id) satisfies KitchenBoard };
+    if (req.op === "recent") return { ok: true, data: this.feed.recent(st.id) satisfies KitchenBoard };
     if (req.op === "changes") {
       const since = Number(req.since);
       if (!Number.isInteger(since) || since < 0) return bad("BAD_REQUEST", "Send the cursor you last had");
       const cursor = this.feed.cursor();
       return { ok: true, data: { cursor, changed: cursor !== since } };
     }
-    // setStatus
+    // Everything below changes an order.
     if (!stationAllows(st.kind, null, "kitchen.update")) return bad("FORBIDDEN", "This station cannot change orders");
-    const status = String(req.status) as KitchenStatus;
-    if (!kitchenStatuses.includes(status)) return bad("BAD_REQUEST", "Unknown status. Use new, preparing, ready or served");
+    const orderId = String(req.orderId ?? "");
+    let act: (() => { token: number; from: KitchenStatus | null; to: KitchenStatus }) | null = null;
+    let label = "kitchen.status";
+    if (req.op === "setStatus") {
+      const status = String(req.status) as KitchenStatus;
+      if (!kitchenStatuses.includes(status)) return bad("BAD_REQUEST", "Unknown status. Use new, preparing, ready or served");
+      act = () => this.feed.setStatus(st.id, orderId, status);
+    } else if (req.op === "itemStatus") {
+      const status = String(req.status) as KitchenStatus;
+      if (!kitchenStatuses.includes(status)) return bad("BAD_REQUEST", "Unknown status. Use new, preparing, ready or served");
+      if (!Array.isArray(req.itemIds) || req.itemIds.length === 0 || req.itemIds.length > 200) return bad("BAD_REQUEST", "Choose the items to change");
+      const ids = req.itemIds.map(String);
+      act = () => this.feed.setItemStatus(st.id, orderId, ids, status);
+    } else if (req.op === "bump") {
+      label = "kitchen.bump";
+      act = () => this.feed.bump(st.id, orderId);
+    } else if (req.op === "recall") {
+      label = "kitchen.recall";
+      act = () => this.feed.recall(st.id, orderId);
+    }
+    if (!act) return bad("BAD_REQUEST", "Unknown request");
     try {
       const r = this.db.transaction(() => {
-        const out = this.feed.setStatus(st.id, String(req.orderId ?? ""), status);
+        const out = act!();
         if (out.from !== out.to) {
-          this.audit.record({ action: "kitchen.status", entity: "order", entityId: String(req.orderId), summary: `Order ${out.token}: ${out.from ?? "new"} to ${out.to}`, userName: `Station: ${st.name}`, detail: { station: st.id } });
+          this.audit.record({ action: label, entity: "order", entityId: orderId, summary: `Order ${out.token}: ${out.from ?? "new"} to ${out.to}`, userName: `Station: ${st.name}`, detail: { station: st.id } });
         }
         return out;
       })();
