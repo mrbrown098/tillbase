@@ -1,0 +1,58 @@
+name: Clean up merged branches
+
+# Manual. Lists, and only if you ask, deletes branches whose every commit is already in main. Nothing is lost:
+# the commits stay in main's history. It never touches main, branches with an open pull request, branches that
+# hold work main does not have, tags or releases. Started from main by the repository owner only.
+#
+# Default is a dry run (it only prints the list). To delete, run it again with confirm set to DELETE.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Leave empty for a dry run. Type DELETE to delete the merged branches listed by the dry run."
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write # delete branches
+  pull-requests: read # see which branches have an open pull request
+
+concurrency:
+  group: cleanup-merged-branches
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Merged branches
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: List and optionally delete
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          git fetch --prune origin '+refs/heads/*:refs/remotes/origin/*'
+          open=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" --paginate --jq '.[].head.ref')
+          : > merged.txt
+          : > kept.txt
+          for b in $(git for-each-ref --format='%(refname:strip=3)' refs/remotes/origin | grep -vE '^(HEAD|main)$'); do
+            if echo "$open" | grep -qxF "$b"; then echo "$b (open pull request)" >> kept.txt
+            elif git merge-base --is-ancestor "origin/$b" origin/main; then echo "$b" >> merged.txt
+            else echo "$b (has commits main does not have)" >> kept.txt; fi
+          done
+          echo "Fully merged into main: $(wc -l < merged.txt)"; cat merged.txt
+          echo; echo "Kept: $(wc -l < kept.txt)"; cat kept.txt
+          if [ "$CONFIRM" = "DELETE" ]; then
+            while read -r b; do
+              [ -n "$b" ] || continue
+              git push origin --delete "$b" && echo "deleted $b"
+            done < merged.txt
+          else
+            echo; echo "Dry run: nothing deleted. Run again with confirm = DELETE to delete the branches above."
+          fi
