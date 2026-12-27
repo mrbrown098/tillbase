@@ -49,6 +49,12 @@ export type LedgerReason =
   | "earn" | "redeem" | "spend" | "topup" | "adjust" | "void_earn" | "void_redeem" | "void_spend"
   | "credit_sale" | "repayment" | "writeoff" | "void_credit_sale";
 
+/**
+ * Reasons only the installment pack writes. Kept out of `LedgerReason` so screens written before the pack keep compiling; a screen that lists
+ * ledger rows should show any reason it does not know as its plain text (the note says what it was).
+ */
+export type InstallmentLedgerReason = "installment_charge" | "installment_fee" | "installment_fee_waiver" | "installment_void";
+
 export interface LedgerEntry {
   id: string;
   customerId: string;
@@ -125,20 +131,24 @@ interface NewEntry {
   customerId: string;
   account: LedgerAccount;
   delta: number;
-  reason: LedgerReason;
+  reason: LedgerReason | InstallmentLedgerReason;
   saleId?: string | null;
   userId?: string | null;
   note?: string | null;
   method?: "cash" | "card" | null;
+  /** The installment agreement this row belongs to, if any. */
+  agreementId?: string | null;
 }
 
 /** Add one row to the ledger. The only way a balance changes. Callers run it inside their own transaction. */
-export function postLedger(db: Db, e: NewEntry, clock: () => Date = () => new Date()): void {
+export function postLedger(db: Db, e: NewEntry, clock: () => Date = () => new Date()): string {
   if (!Number.isInteger(e.delta) || e.delta === 0) throw new Error("A ledger entry must be a whole number that is not zero");
+  const id = randomUUID();
   db.prepare(
-    `INSERT INTO customer_ledger (id, customer_id, account, delta, reason, sale_id, user_id, note, created_at, method)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(randomUUID(), e.customerId, e.account, e.delta, e.reason, e.saleId ?? null, e.userId ?? null, e.note ?? null, clock().toISOString(), e.method ?? null);
+    `INSERT INTO customer_ledger (id, customer_id, account, delta, reason, sale_id, user_id, note, created_at, method, agreement_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(id, e.customerId, e.account, e.delta, e.reason, e.saleId ?? null, e.userId ?? null, e.note ?? null, clock().toISOString(), e.method ?? null, e.agreementId ?? null);
+  return id;
 }
 
 /** Undo what a sale did to its customer: every ledger row of the sale gets an equal and opposite row. */
@@ -217,7 +227,7 @@ export function customerSummary(db: Db, id: string): CustomerSummary | null {
 export interface StatementRow {
   id: string;
   at: string;
-  kind: "sale" | "repayment" | "writeoff" | "void";
+  kind: "sale" | "repayment" | "writeoff" | "void" | "charge" | "fee" | "fee_waived" | "charge_removed";
   /** Positive adds to what they owe, negative reduces it. */
   deltaMinor: number;
   /** What they owed after this row. */
@@ -475,7 +485,7 @@ export class CustomerService {
       )
       .all(id) as { id: string; at: string; reason: LedgerReason; delta: number; receiptNo: string | null; method: "cash" | "card" | null; note: string | null }[];
     let running = 0;
-    const kind = { credit_sale: "sale", repayment: "repayment", writeoff: "writeoff", void_credit_sale: "void" } as const;
+    const kind = { credit_sale: "sale", repayment: "repayment", writeoff: "writeoff", void_credit_sale: "void", installment_charge: "charge", installment_fee: "fee", installment_fee_waiver: "fee_waived", installment_void: "charge_removed" } as const;
     return {
       customer,
       owedMinor: customer.owedMinor,

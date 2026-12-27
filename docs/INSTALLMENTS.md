@@ -1,6 +1,6 @@
 # Installment / credit sales pack (design)
 
-**Status: design only. Nothing in this document is built.** It makes no claim about any law, tax rule, interest or consumer-credit regulation, licensing, or the legal standing of a contract, guarantee or repossession in any country. Rules on these differ by country and change. Wording shown to customers (receipts, reminders, agreement text) is **entered by the shop owner**, never supplied by Tillbase as legal text. A real rollout needs review by someone qualified for the country concerned.
+**Status: phase 1 is built (migration v27, `installments.ts`, API in `shared/api.ts`, see "Phase 1 as built" at the end). Repossession records, reminders, screens and the later phases are still design only.** It makes no claim about any law, tax rule, interest or consumer-credit regulation, licensing, or the legal standing of a contract, guarantee or repossession in any country. Rules on these differ by country and change. Wording shown to customers (receipts, reminders, agreement text) is **entered by the shop owner**, never supplied by Tillbase as legal text. A real rollout needs review by someone qualified for the country concerned.
 
 Examples use synthetic data ("Item A", "Customer A"). Nothing here assumes a product, a brand, a currency or a price.
 
@@ -158,3 +158,13 @@ Schedule rounding (dues always sum to the financed amount, for 1, 2, 3, 7, 12, 3
 - Which reminder channels do shops actually use (printed slip, call, a message from their own phone)?
 - Do payments arrive only at the counter, or also by transfer to be confirmed later (a "pending confirmation" payment state)?
 - Currency and number formats: handled by existing settings; confirm for multi-currency shops (one currency per agreement assumed).
+
+
+## Phase 1 as built
+- **Migration v27** (additive): rebuilds `customer_ledger` to allow reasons `installment_charge`, `installment_fee`, `installment_fee_waiver`, `installment_void` and an `agreement_id` column (all rows and triggers carried over); adds `installment_plans`, `installment_agreements`, `installment_goods`, `installment_dues`, `installment_payments`, `installment_fees`, `installment_allocations`, `installment_people`, `installment_events`.
+- **Flow:** the sale is made with the normal `checkout` (customer plus `onAccountMinor`), then `createInstallment({saleId, firstDueDate, planId | terms})`. If that is refused the sale stands as ordinary khata and can be retried. An atomic combined call is future work.
+- **API:** `listInstallmentPlans`, `saveInstallmentPlan`, `quoteInstallment`, `createInstallment`, `listInstallments`, `getInstallment`, `listInstallmentDues`, `collectInstallment`, `installmentReceiptText`, `installmentReceipt`, `printInstallmentReceipt`, `assessInstallmentFees`, `waiveInstallmentFee`, `cancelInstallment`.
+- **Permissions:** `installments.view/collect` (cashier), `.create/.manage` (manager), `.settings` (owner).
+- **Late fees:** kinds none, flat, percent_of_due, flat_per_period; grace days; caps per due and per agreement; apply automatic or manual. "Default band" means the sanity limits `LATE_LIMITS`; the default rule is none. Fees do not compound.
+- **Limitations:** no pack on/off switch yet (always available); no repossession, reminders or default/write-off actions; no screens (W2); public `LedgerReason` is unchanged, so statements show installment rows using `InstallmentLedgerReason`/statement kinds `charge`, `fee`, `fee_waived`, `charge_removed`.
+- Threat model: [security/installments.md](security/installments.md).

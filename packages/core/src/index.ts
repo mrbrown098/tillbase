@@ -53,7 +53,7 @@ export type { ReportCentre, MethodTotal, ProductPerformance, SlowProduct, StockL
 export { buildReportHtml, reportTitles, PDF_FOOTER_TEMPLATE } from "./report-print.js";
 export type { ReportKind, ReportDocInput, ReportShop } from "./report-print.js";
 export { TILLBASE_FOOTER, withTillbaseFooter } from "./branding.js";
-export { formatDayClose, formatReceipt, formatStatement, formatKitchenTicket, formatRefundReceipt, baseItemName, itemDetailLines, type ItemDetail } from "./receipt.js";
+export { formatDayClose, formatReceipt, formatStatement, formatInstallmentReceipt, formatKitchenTicket, formatRefundReceipt, baseItemName, itemDetailLines, type ItemDetail } from "./receipt.js";
 export type { ReceiptOptions } from "./receipt.js";
 export { RecipeService } from "./recipes.js";
 export type { Recipe, RecipeLine } from "./recipes.js";
@@ -159,3 +159,10 @@ export * from "./pdf-text.js";
 export * from "./print-routing.js";
 export * from "./computer-check.js";
 export { FailureLimiter } from "./device-auth.js";
+export { InstallmentService, buildSchedule, dueDate, normalizeLatePolicy, normalizeTerms, defaultLatePolicy, LATE_LIMITS } from "./installments.js";
+export type {
+  LatePolicy, LateKind, Terms, Plan as InstallmentPlan, PlanInput as InstallmentPlanInput, Quote as InstallmentQuote, DueLine as InstallmentDueLine, Period, ChargeMode, Allocation, AgreementStatus, AgreementSummary, AgreementDetail, CreateInput as InstallmentCreateInput,
+  Goods as InstallmentGoods, Guarantor as InstallmentGuarantor, Due as InstallmentDue, Fee as InstallmentFee, Payment as InstallmentPayment, DueListRow, FeeSuggestion, Receipt as InstallmentReceipt,
+} from "./installments.js";
+export { BarcodeService, WeighService, StockCountService, parseScaleReading, convertReading, isWeightUnit } from "./retail.js";
+export type { ItemBarcode, ScaleReading, Weighing, CountStatus, CountLine, CountSummary, CountDetail, CountScope, WeightUnit } from "./retail.js";

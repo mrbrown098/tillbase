@@ -22,6 +22,8 @@ export interface Product {
   trackStock: boolean;
   reorderLevel: number;
   active: boolean;
+  /** Sold by weight or volume: the till takes a weight (from a scale or typed) and `priceMinor` is per `unit`. */
+  soldByWeight?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -57,6 +59,7 @@ interface Row {
   track_stock: number;
   reorder_level: number;
   active: number;
+  sold_by_weight?: number;
   created_at: string;
   updated_at: string;
 }
@@ -77,6 +80,7 @@ function fromRow(r: Row): Product {
     trackStock: r.track_stock === 1,
     reorderLevel: r.reorder_level,
     active: r.active === 1,
+    soldByWeight: r.sold_by_weight === 1,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
