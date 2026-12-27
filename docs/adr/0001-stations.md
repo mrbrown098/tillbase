@@ -128,3 +128,5 @@ S1 to S4 give a working kitchen screen and printer routing without S5: the kitch
 - **Station management and settings stay on the server computer.** No station kind can change settings, staff, the audit log or other stations; these abilities are not in any ceiling.
 - **One live pairing code at a time**, shared in shape and limits with the owner phone view (9 digits, 5 minutes, 5 wrong tries, slow hash). A new code replaces the previous one, so a device never has to guess which code is meant. Pairing a paired station again replaces its token.
 - Station tokens look like `tbst1.<station id>.<secret>`; owner phone credentials (`tbov1...`) are not accepted as station tokens, and the reverse.
+
+> Update 2026-12-25: S5 is specified in [ADR 0002](0002-station-api-over-http.md).
