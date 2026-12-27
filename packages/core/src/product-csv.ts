@@ -81,11 +81,16 @@ const COLUMN_SPECS: ColumnSpec[] = [
 
 /** "Sale Price (PKR)" and "item code" both become plain lookup keys. */
 export function normalizeHeading(raw: string): string {
-  return raw
+  const key = raw
     .replace(/\([^)]*\)/g, " ")
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
+    .replace(/[^a-z0-9]+/g, "_");
+  // Trim underscores with plain index moves: a regex such as /^_+|_+$/ can take quadratic time on long input.
+  let start = 0;
+  let end = key.length;
+  while (start < end && key.charCodeAt(start) === 95) start++;
+  while (end > start && key.charCodeAt(end - 1) === 95) end--;
+  return key.slice(start, end);
 }
 
 interface MappedColumn {
