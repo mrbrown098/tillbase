@@ -1449,3 +1449,28 @@ tr.inactive td {
 .al-summary { overflow-wrap: anywhere; }
 .al-more { align-self: flex-start; }
 .al-detail { margin: 4px 0 0; padding: 8px 12px 8px 28px; background: var(--bg, #f6f7f9); border-radius: 8px; font-size: 0.85rem; overflow-wrap: anywhere; }
+
+/* Printers */
+.pr .panel { margin-top: 0; }
+.pr { display: flex; flex-direction: column; gap: 14px; }
+.pr-card { display: flex; flex-direction: column; gap: 12px; }
+.pr-card h2, .pr-card h3 { margin: 0; }
+.pr-head { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; }
+.pr-choice { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; display: flex; flex-direction: column; gap: 4px; margin: 0; }
+.pr-choice legend { font-weight: 600; padding: 0 6px; }
+.pr-choice label, .pr-check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.pr-choice input[type="radio"], .pr-check input { width: 22px; height: 22px; flex: none; }
+.pr-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.pr-field > span:first-child { font-weight: 600; font-size: 0.85rem; }
+.pr-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.pr-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.pr .btn, .pr .input, .modal .pr-form .input { min-height: 44px; }
+.pr-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.pr-item { display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between; align-items: center; border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; }
+.pr-item > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.pr-item > p { flex-basis: 100%; margin: 0; }
+.pr-routes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.pr-route { display: flex; flex-direction: column; gap: 4px; }
+.pr-route > span { font-weight: 600; font-size: 0.85rem; overflow-wrap: anywhere; }
+.pr-ok { color: var(--good, #1a7f37); margin: 0; }
+.pr-form { display: flex; flex-direction: column; gap: 12px; }

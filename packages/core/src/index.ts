@@ -158,6 +158,7 @@ export * from "./device-print.js";
 export * from "./pdf-text.js";
 export * from "./print-routing.js";
 export * from "./computer-check.js";
+export { FailureLimiter } from "./device-auth.js";
 export { InstallmentService, buildSchedule, dueDate, normalizeLatePolicy, normalizeTerms, defaultLatePolicy, LATE_LIMITS } from "./installments.js";
 export type {
   LatePolicy, LateKind, Terms, Plan as InstallmentPlan, PlanInput as InstallmentPlanInput, Quote as InstallmentQuote, DueLine as InstallmentDueLine, Period, ChargeMode, Allocation, AgreementStatus, AgreementSummary, AgreementDetail, CreateInput as InstallmentCreateInput,

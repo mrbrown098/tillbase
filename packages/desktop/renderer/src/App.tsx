@@ -21,6 +21,7 @@ import { Products } from "./Products";
 import { Purchases } from "./Purchases";
 import { Sales } from "./Sales";
 import { Settings } from "./Settings";
+import { Printers } from "./Printers";
 import { OwnerViewSettings } from "./OwnerViewSettings";
 import { ShiftScreen } from "./Shift";
 import { ChangeOwnPin, Staff } from "./Staff";
@@ -79,6 +80,7 @@ const groups: { title: string; tabs: Tab[] }[] = [
     title: "System",
     tabs: [
       { id: "settings", label: "Settings", needs: "settings.manage", icon: "M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M6 14v6" },
+      { id: "printers", label: "Printers", needs: "settings.manage", icon: "M7 8V4h10v4M7 17H5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M7 14h10v6H7z" },
       { id: "phoneview", label: "Phone view", needs: "settings.manage", icon: "M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM11 18h2" },
 
       { id: "audit", label: "Audit log", needs: "audit.view", icon: "M9 4h6l1 2h3v14H5V6h3l1-2zM9 12h6M9 16h4" },
@@ -251,6 +253,7 @@ function Shell() {
         {active === "team" && <Team />}
         {active === "staff" && <Staff />}
         {active === "settings" && <Settings />}
+        {active === "printers" && <Printers />}
         {active === "phoneview" && <OwnerViewSettings />}
 
         {active === "audit" && <AuditLog />}

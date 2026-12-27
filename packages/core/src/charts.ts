@@ -9,8 +9,8 @@ export const chartColors = { sales: "#1d4ed8", profit: "#15803d", cost: "#b45309
 /** A colour that is safe to put in an SVG attribute: a hex value only. Anything else falls back to a neutral grey. */
 export const safeColor = (c: string, fallback: string = chartColors.muted): string => (/^#[0-9a-fA-F]{3,8}$/.test(c) ? c : fallback);
 
-export const esc = (s: string | number): string =>
-  String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+const HTML_ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+export const esc = (s: string | number): string => String(s).replace(/[&<>"']/g, (c) => HTML_ESCAPES[c] ?? c);
 
 /** 1234567 -> "1.2M", 45000 -> "45k", 800 -> "800". For axis labels only; exact amounts use formatMoney. */
 export function compact(n: number): string {
