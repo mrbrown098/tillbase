@@ -268,6 +268,10 @@ export class SaleService {
         if (!p) throw new Error(`Product not found: ${line.productId}`);
         if (p.active !== 1) throw new Error(`Product is inactive: ${p.name}`);
         if (p.kind !== "product") throw new Error(`${p.name} is an ingredient and cannot be sold`);
+        // An item sold by weight takes a weight to the gram (three decimals of a kilo or litre) and must come to some money.
+        if ((this.db.prepare("SELECT sold_by_weight AS w FROM products WHERE id = ?").get(p.id) as { w: number }).w === 1) {
+          if (Math.abs(line.qty * 1000 - Math.round(line.qty * 1000)) > 1e-6) throw new Error(`${p.name} is sold by weight: use at most 3 decimals`);
+        }
 
         // The price is worked out here from the catalogue: base or variant price, then the chosen options.
         const q = quote(loadQuoteContext(this.db, p.id, this.clock(), { ignoreAvailability: input.trustedPrices === true })!, { variantId: line.variantId ?? null, qty: line.qty, selections: line.options ?? [], components: line.components ?? [], discount: null });

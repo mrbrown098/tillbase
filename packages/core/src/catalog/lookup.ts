@@ -25,6 +25,11 @@ export function lookupCode(db: Db, code: string): ItemLookup | undefined {
     const p = db.prepare(`SELECT id FROM products WHERE ${col} = ? AND active = 1 AND kind = 'product' AND is_system = 0`).get(c) as { id: string } | undefined;
     if (p) return { productId: p.id, variantId: null, matchedOn: col };
   }
+  // Extra codes added to an item (or one of its versions).
+  const x = db
+    .prepare("SELECT b.product_id AS pid, b.variant_id AS vid FROM product_barcodes b JOIN products p ON p.id = b.product_id LEFT JOIN variants v ON v.id = b.variant_id WHERE b.barcode = ? AND p.active = 1 AND p.kind = 'product' AND p.is_system = 0 AND (b.variant_id IS NULL OR v.active = 1)")
+    .get(c) as { pid: string; vid: string | null } | undefined;
+  if (x) return { productId: x.pid, variantId: x.vid, matchedOn: "barcode" };
   return undefined;
 }
 

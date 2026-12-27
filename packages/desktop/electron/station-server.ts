@@ -7,7 +7,7 @@ import { MAX_POS_BODY, type StationPosHub } from "./station-pos.js";
 /**
  * Stations over HTTP, in this same process (ADR 0001). Off until the owner switches it on in settings.
  *
- *  - POST /api/station/<op> with JSON (pair, connect, me, board, changes, setStatus). The session goes in `Authorization: Bearer <session>`, never in the address.
+ *  - POST /api/station/<op> with JSON (pair, connect, me, board, changes, setStatus, itemStatus, bump, recent, recall). The session goes in `Authorization: Bearer <session>`, never in the address.
  *  - GET  /api/station/events: a live stream (Server-Sent Events) that says when the board changed. A screen that cannot hold a stream polls `changes` instead.
  *  - GET  / : a built-in kitchen screen for any browser.
  *  - Same rules as the owner phone view: 127.0.0.1 unless the owner chose the shop network, no CORS, a foreign Origin is refused, security headers,
@@ -27,7 +27,7 @@ const MAX_STREAMS = 30;
 const TICK_MS = 1_000;
 const PING_EVERY_TICKS = 15;
 const STATUS: Record<string, number> = { DISABLED: 503, BAD_REQUEST: 400, RATE_LIMITED: 429, UNAUTHORIZED: 401, PAIRING_INVALID: 401, FORBIDDEN: 403, NOT_AVAILABLE: 404, REJECTED: 422 };
-const OPS = new Set(["pair", "connect", "me", "board", "changes", "setStatus"]);
+const OPS = new Set(["pair", "connect", "me", "board", "changes", "setStatus", "itemStatus", "bump", "recent", "recall"]);
 
 interface Stream { res: ServerResponse; session: string; last: number; ticks: number }
 

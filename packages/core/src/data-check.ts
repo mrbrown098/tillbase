@@ -83,6 +83,35 @@ export function checkMyData(db: Db, now: () => number = Date.now): DataCheckResu
     ),
   );
 
+  // 3b. Installment agreements: the schedule, the payments and the customer's ledger must tell the same story.
+  add(
+    "problem",
+    "installment_schedule_mismatch",
+    "An installment agreement's dues do not add up to the amount financed.",
+    rows(db, `SELECT a.id AS id FROM installment_agreements a WHERE a.financed_minor <> COALESCE((SELECT SUM(amount_minor) FROM installment_dues WHERE agreement_id = a.id), 0)`),
+  );
+  add(
+    "problem",
+    "installment_payment_mismatch",
+    "An installment payment was not fully shared out over dues and fees.",
+    rows(db, `SELECT p.id AS id FROM installment_payments p WHERE p.amount_minor <> COALESCE((SELECT SUM(amount_minor) FROM installment_allocations WHERE payment_id = p.id), 0)`),
+  );
+  add(
+    "problem",
+    "installment_ledger_mismatch",
+    "What a customer still owes on an installment agreement does not match their account history.",
+    rows(
+      db,
+      `SELECT a.id AS id FROM installment_agreements a JOIN sales s ON s.id = a.sale_id
+        WHERE a.status <> 'cancelled'
+          AND s.on_account_minor + COALESCE((SELECT SUM(delta) FROM customer_ledger WHERE agreement_id = a.id), 0)
+              <> (a.financed_minor - a.charge_minor + a.charge_minor)
+                 - COALESCE((SELECT SUM(x.amount_minor) FROM installment_allocations x JOIN installment_dues d ON d.id = x.due_id WHERE d.agreement_id = a.id), 0)
+                 + COALESCE((SELECT SUM(f.amount_minor) FROM installment_fees f WHERE f.agreement_id = a.id AND f.waived_at IS NULL), 0)
+                 - COALESCE((SELECT SUM(x.amount_minor) FROM installment_allocations x JOIN installment_fees f ON f.id = x.fee_id WHERE f.agreement_id = a.id), 0)`,
+    ),
+  );
+
   // 4. A finished sale has lines and cannot have been paid less than it cost without a credit entry.
   add(
     "problem",
