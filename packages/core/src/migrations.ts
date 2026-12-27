@@ -1052,6 +1052,209 @@ export const migrations: Migration[] = [
       END;
     `,
   },
+  {
+    // Installment / credit sales, phase 1 (docs/INSTALLMENTS.md). The customer's money stays in the one ledger, so the ledger gains three
+    // reasons and a column that says which agreement a row belongs to. The CHECK list cannot be changed in place, so the table is rebuilt
+    // with every row, in order, as versions 9 and 10 did, and its guards are put back exactly as they were.
+    version: 27,
+    sql: `
+      CREATE TABLE customer_ledger_new (
+        id          TEXT PRIMARY KEY,
+        customer_id TEXT NOT NULL REFERENCES customers(id),
+        account     TEXT NOT NULL CHECK (account IN ('points', 'wallet', 'credit')),
+        delta       INTEGER NOT NULL CHECK (delta <> 0),
+        reason      TEXT NOT NULL CHECK (reason IN
+                      ('earn', 'redeem', 'spend', 'topup', 'adjust', 'void_earn', 'void_redeem', 'void_spend',
+                       'credit_sale', 'repayment', 'writeoff', 'void_credit_sale',
+                       'installment_charge', 'installment_fee', 'installment_fee_waiver', 'installment_void')),
+        sale_id     TEXT REFERENCES sales(id),
+        user_id     TEXT,
+        note        TEXT,
+        created_at  TEXT NOT NULL,
+        method      TEXT CHECK (method IS NULL OR method IN ('cash', 'card')),
+        agreement_id TEXT
+      );
+      INSERT INTO customer_ledger_new (id, customer_id, account, delta, reason, sale_id, user_id, note, created_at, method)
+        SELECT id, customer_id, account, delta, reason, sale_id, user_id, note, created_at, method
+          FROM customer_ledger ORDER BY rowid;
+      DROP TABLE customer_ledger;
+      ALTER TABLE customer_ledger_new RENAME TO customer_ledger;
+      CREATE INDEX idx_ledger_customer ON customer_ledger(customer_id, created_at);
+      CREATE INDEX idx_ledger_sale ON customer_ledger(sale_id);
+      CREATE INDEX idx_ledger_credit ON customer_ledger(customer_id) WHERE account = 'credit';
+      CREATE INDEX idx_ledger_agreement ON customer_ledger(agreement_id) WHERE agreement_id IS NOT NULL;
+      CREATE TRIGGER customer_ledger_no_update BEFORE UPDATE ON customer_ledger
+      BEGIN SELECT RAISE(ABORT, 'The customer ledger cannot be changed. Add a correcting entry instead.'); END;
+      CREATE TRIGGER customer_ledger_no_delete BEFORE DELETE ON customer_ledger
+      BEGIN SELECT RAISE(ABORT, 'The customer ledger cannot be changed. Add a correcting entry instead.'); END;
+      CREATE TRIGGER customer_ledger_balance AFTER INSERT ON customer_ledger
+      BEGIN
+        UPDATE customers
+           SET points       = points       + CASE WHEN NEW.account = 'points' THEN NEW.delta ELSE 0 END,
+               wallet_minor = wallet_minor + CASE WHEN NEW.account = 'wallet' THEN NEW.delta ELSE 0 END
+         WHERE id = NEW.customer_id;
+      END;
+      CREATE TRIGGER customer_ledger_no_replace BEFORE INSERT ON customer_ledger
+      WHEN EXISTS (SELECT 1 FROM customer_ledger WHERE id = NEW.id)
+      BEGIN SELECT RAISE(ABORT, 'The customer ledger cannot be changed.'); END;
+
+      -- Reusable terms. The late-fee rule is kept as JSON and validated by the service, then copied into each agreement so a later change
+      -- to the plan never changes an agreement that is already signed.
+      CREATE TABLE installment_plans (
+        id              TEXT PRIMARY KEY,
+        name            TEXT NOT NULL,
+        installments    INTEGER NOT NULL CHECK (installments BETWEEN 1 AND 120),
+        period          TEXT NOT NULL CHECK (period IN ('week', 'month', 'custom_days')),
+        period_days     INTEGER CHECK (period_days IS NULL OR period_days BETWEEN 1 AND 366),
+        advance_min_bp  INTEGER CHECK (advance_min_bp IS NULL OR advance_min_bp BETWEEN 0 AND 10000),
+        charge_mode     TEXT NOT NULL DEFAULT 'none' CHECK (charge_mode IN ('none', 'flat', 'percent_of_financed')),
+        charge_value    INTEGER NOT NULL DEFAULT 0 CHECK (charge_value >= 0),
+        late_policy_json TEXT NOT NULL,
+        allocation      TEXT NOT NULL DEFAULT 'fees_first' CHECK (allocation IN ('fees_first', 'dues_first')),
+        active          INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+        created_at      TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX idx_installment_plans_name ON installment_plans(name COLLATE NOCASE);
+
+      CREATE TABLE installment_agreements (
+        id              TEXT PRIMARY KEY,
+        number          TEXT NOT NULL UNIQUE,
+        sale_id         TEXT NOT NULL UNIQUE REFERENCES sales(id),
+        customer_id     TEXT NOT NULL REFERENCES customers(id),
+        plan_id         TEXT REFERENCES installment_plans(id),
+        status          TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'completed', 'cancelled', 'defaulted', 'repossessed', 'written_off')),
+        total_minor     INTEGER NOT NULL CHECK (total_minor > 0),
+        advance_minor   INTEGER NOT NULL CHECK (advance_minor >= 0),
+        charge_minor    INTEGER NOT NULL DEFAULT 0 CHECK (charge_minor >= 0),
+        financed_minor  INTEGER NOT NULL CHECK (financed_minor > 0),
+        installments    INTEGER NOT NULL CHECK (installments BETWEEN 1 AND 120),
+        period          TEXT NOT NULL CHECK (period IN ('week', 'month', 'custom_days')),
+        period_days     INTEGER,
+        first_due_date  TEXT NOT NULL,
+        late_policy_json TEXT NOT NULL,
+        allocation      TEXT NOT NULL DEFAULT 'fees_first' CHECK (allocation IN ('fees_first', 'dues_first')),
+        terms_text      TEXT,
+        note            TEXT,
+        user_id         TEXT,
+        created_at      TEXT NOT NULL,
+        closed_at       TEXT
+      );
+      CREATE INDEX idx_installment_agreements_customer ON installment_agreements(customer_id);
+      CREATE INDEX idx_installment_agreements_status ON installment_agreements(status);
+
+      CREATE TABLE installment_goods (
+        id              TEXT PRIMARY KEY,
+        agreement_id    TEXT NOT NULL REFERENCES installment_agreements(id),
+        description     TEXT NOT NULL,
+        quantity        INTEGER NOT NULL DEFAULT 1 CHECK (quantity > 0),
+        identifier_kind TEXT CHECK (identifier_kind IS NULL OR identifier_kind IN ('serial', 'imei', 'chassis', 'engine', 'plate', 'other')),
+        identifier      TEXT,
+        agreed_value_minor INTEGER CHECK (agreed_value_minor IS NULL OR agreed_value_minor >= 0)
+      );
+      CREATE INDEX idx_installment_goods_agreement ON installment_goods(agreement_id);
+
+      CREATE TABLE installment_dues (
+        id              TEXT PRIMARY KEY,
+        agreement_id    TEXT NOT NULL REFERENCES installment_agreements(id),
+        seq             INTEGER NOT NULL CHECK (seq >= 1),
+        due_date        TEXT NOT NULL,
+        amount_minor    INTEGER NOT NULL CHECK (amount_minor > 0),
+        status          TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'partial', 'paid', 'waived')),
+        UNIQUE (agreement_id, seq)
+      );
+      CREATE INDEX idx_installment_dues_date ON installment_dues(due_date) WHERE status IN ('open', 'partial');
+
+      CREATE TABLE installment_payments (
+        id              TEXT PRIMARY KEY,
+        agreement_id    TEXT NOT NULL REFERENCES installment_agreements(id),
+        receipt_no      TEXT NOT NULL UNIQUE,
+        amount_minor    INTEGER NOT NULL CHECK (amount_minor > 0),
+        method          TEXT NOT NULL CHECK (method IN ('cash', 'card')),
+        received_at     TEXT NOT NULL,
+        user_id         TEXT,
+        ledger_entry_id TEXT NOT NULL,
+        reference       TEXT,
+        note            TEXT,
+        request_id      TEXT UNIQUE
+      );
+      CREATE INDEX idx_installment_payments_agreement ON installment_payments(agreement_id);
+
+      CREATE TABLE installment_fees (
+        id              TEXT PRIMARY KEY,
+        agreement_id    TEXT NOT NULL REFERENCES installment_agreements(id),
+        due_id          TEXT REFERENCES installment_dues(id),
+        kind            TEXT NOT NULL CHECK (kind IN ('late', 'other')),
+        period_index    INTEGER NOT NULL DEFAULT 1,
+        amount_minor    INTEGER NOT NULL CHECK (amount_minor > 0),
+        basis_date      TEXT NOT NULL,
+        days_late       INTEGER,
+        rule_note       TEXT,
+        created_at      TEXT NOT NULL,
+        user_id         TEXT,
+        waived_at       TEXT,
+        waived_reason   TEXT,
+        waived_by       TEXT
+      );
+      CREATE UNIQUE INDEX idx_installment_fees_late ON installment_fees(due_id, period_index) WHERE kind = 'late';
+      CREATE INDEX idx_installment_fees_agreement ON installment_fees(agreement_id);
+
+      CREATE TABLE installment_allocations (
+        id              TEXT PRIMARY KEY,
+        payment_id      TEXT NOT NULL REFERENCES installment_payments(id),
+        due_id          TEXT REFERENCES installment_dues(id),
+        fee_id          TEXT REFERENCES installment_fees(id),
+        amount_minor    INTEGER NOT NULL CHECK (amount_minor > 0),
+        CHECK ((due_id IS NULL) <> (fee_id IS NULL))
+      );
+      CREATE INDEX idx_installment_alloc_due ON installment_allocations(due_id);
+      CREATE INDEX idx_installment_alloc_fee ON installment_allocations(fee_id);
+
+      CREATE TABLE installment_people (
+        id              TEXT PRIMARY KEY,
+        agreement_id    TEXT NOT NULL REFERENCES installment_agreements(id),
+        role            TEXT NOT NULL DEFAULT 'guarantor' CHECK (role IN ('guarantor')),
+        name            TEXT NOT NULL,
+        phone           TEXT,
+        address         TEXT,
+        id_number       TEXT,
+        relation        TEXT,
+        note            TEXT
+      );
+      CREATE INDEX idx_installment_people_agreement ON installment_people(agreement_id);
+
+      CREATE TABLE installment_events (
+        id              TEXT PRIMARY KEY,
+        agreement_id    TEXT NOT NULL REFERENCES installment_agreements(id),
+        kind            TEXT NOT NULL,
+        payload_json    TEXT,
+        user_id         TEXT,
+        created_at      TEXT NOT NULL
+      );
+      CREATE INDEX idx_installment_events_agreement ON installment_events(agreement_id);
+
+      -- Money records are never edited or removed: a mistake is corrected by a new row.
+      CREATE TRIGGER installment_payments_no_update BEFORE UPDATE ON installment_payments
+      BEGIN SELECT RAISE(ABORT, 'An installment payment cannot be changed. Add a correcting entry instead.'); END;
+      CREATE TRIGGER installment_payments_no_delete BEFORE DELETE ON installment_payments
+      BEGIN SELECT RAISE(ABORT, 'An installment payment cannot be changed. Add a correcting entry instead.'); END;
+      CREATE TRIGGER installment_allocations_no_update BEFORE UPDATE ON installment_allocations
+      BEGIN SELECT RAISE(ABORT, 'An installment payment cannot be changed. Add a correcting entry instead.'); END;
+      CREATE TRIGGER installment_allocations_no_delete BEFORE DELETE ON installment_allocations
+      BEGIN SELECT RAISE(ABORT, 'An installment payment cannot be changed. Add a correcting entry instead.'); END;
+      CREATE TRIGGER installment_events_no_update BEFORE UPDATE ON installment_events
+      BEGIN SELECT RAISE(ABORT, 'The history of an agreement cannot be changed.'); END;
+      CREATE TRIGGER installment_events_no_delete BEFORE DELETE ON installment_events
+      BEGIN SELECT RAISE(ABORT, 'The history of an agreement cannot be changed.'); END;
+      CREATE TRIGGER installment_fees_no_delete BEFORE DELETE ON installment_fees
+      BEGIN SELECT RAISE(ABORT, 'A fee cannot be deleted. Waive it with a reason instead.'); END;
+      -- A fee can only gain a waiver, once. Its amount, date and rule never change.
+      CREATE TRIGGER installment_fees_waive_only BEFORE UPDATE ON installment_fees
+      WHEN NEW.amount_minor IS NOT OLD.amount_minor OR NEW.agreement_id IS NOT OLD.agreement_id OR NEW.due_id IS NOT OLD.due_id
+        OR NEW.kind IS NOT OLD.kind OR NEW.period_index IS NOT OLD.period_index OR NEW.basis_date IS NOT OLD.basis_date
+        OR NEW.created_at IS NOT OLD.created_at OR OLD.waived_at IS NOT NULL
+      BEGIN SELECT RAISE(ABORT, 'A fee cannot be changed. Waive it with a reason instead.'); END;
+    `,
+  },
 ];
 
 /** Apply any migrations that have not run yet. Safe to call on every start. */

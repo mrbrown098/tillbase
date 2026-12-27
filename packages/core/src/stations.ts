@@ -29,7 +29,7 @@ const CEILING: Record<StationListKind, readonly StationAbility[]> = {
   counter: [...managerLevel, "kitchen.view", "kitchen.update"],
   kitchen: ["kitchen.view", "kitchen.update"],
   bar: ["kitchen.view", "kitchen.update"],
-  office: ["reports.view", "products.manage", "stock.adjust", "purchases.manage", "expenses.manage", "attendance.manage", "customers.use", "customers.manage", "khata.use", "khata.manage", "finance.view", "customers.view_spend"],
+  office: ["reports.view", "products.manage", "stock.adjust", "purchases.manage", "expenses.manage", "attendance.manage", "customers.use", "customers.manage", "khata.use", "khata.manage", "finance.view", "customers.view_spend", "installments.view", "installments.collect", "installments.manage"],
   owner_phone: ["owner.view"],
 };
 
