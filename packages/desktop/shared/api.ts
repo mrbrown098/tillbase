@@ -31,6 +31,7 @@ import type {
   PriceEditResult,
   PriceGridResult,
   VariantInput,
+  InstallmentPlan, InstallmentPlanInput, InstallmentQuote, Terms as InstallmentTerms, InstallmentCreateInput, AgreementDetail, AgreementSummary, AgreementStatus, DueListRow, FeeSuggestion, InstallmentReceipt, InstallmentPayment,
 } from "@tillbase/core";
 import type { AdView } from "../electron/ads.js";
 import type { UpdateInfo } from "../electron/updates.js";
@@ -600,6 +601,7 @@ export type {
   CatalogCsvAction, CatalogCsvIssue, CatalogCsvResult, CatalogCsvRow, CatalogImportBatch, CatalogUndoResult,
   DataCheckResult,
   ComputerCheck,
+  InstallmentPlan, InstallmentPlanInput, InstallmentQuote, Terms as InstallmentTerms, InstallmentCreateInput, AgreementDetail, AgreementSummary, AgreementStatus, DueListRow, FeeSuggestion, InstallmentReceipt, InstallmentPayment,
 } from "@tillbase/core";
 
 /** The choices on the catalogue import screen. */
@@ -992,6 +994,33 @@ export interface TillbaseApi {
   printRefundReceipt(refundId: string): Promise<PrintResult>;
   printKitchenTicket(ticket: KitchenTicket): Promise<PrintResult>;
   printStatement(customerId: string): Promise<PrintResult>;
+
+  // ---- Installment / credit sales (docs/INSTALLMENTS.md, phase 1) ----
+  /** Saved terms. Needs installments.view. */
+  listInstallmentPlans(includeInactive?: boolean): Promise<InstallmentPlan[]>;
+  /** Owner only (installments.settings). Late fee rules must stay inside the band `LATE_LIMITS`. */
+  saveInstallmentPlan(input: InstallmentPlanInput): Promise<InstallmentPlan>;
+  /** What the customer would pay and when. Saves nothing. */
+  quoteInstallment(input: { totalMinor: number; advanceMinor: number; planId?: string | null; terms?: Partial<InstallmentTerms>; firstDueDate: string }): Promise<InstallmentQuote & { terms: InstallmentTerms }>;
+  /**
+   * Put installment terms on a credit sale that was just made (`checkout` with `onAccountMinor` and a customer). If this is refused, the sale stands
+   * as an ordinary credit sale and this can be tried again with the same saleId. Needs installments.create.
+   */
+  createInstallment(input: InstallmentCreateInput): Promise<AgreementDetail>;
+  listInstallments(filter?: { status?: AgreementStatus | "open"; customerId?: string; limit?: number }): Promise<AgreementSummary[]>;
+  getInstallment(id: string): Promise<AgreementDetail>;
+  /** Everything still owed, soonest first; `daysLate` is negative when not yet due. */
+  listInstallmentDues(opts?: { asOf?: string; withinDays?: number }): Promise<DueListRow[]>;
+  /** Take a payment. Cash goes into the open shift's drawer. `requestId` makes a repeat harmless. Needs installments.collect. */
+  collectInstallment(id: string, amountMinor: number, method: "cash" | "card", opts?: { reference?: string | null; note?: string | null; requestId?: string | null }): Promise<{ payment: InstallmentPayment; agreement: AgreementDetail }>;
+  installmentReceiptText(paymentId: string, width?: number): Promise<string>;
+  installmentReceipt(paymentId: string): Promise<InstallmentReceipt>;
+  printInstallmentReceipt(paymentId: string): Promise<PrintResult>;
+  /** Late fees due as of a date. With `apply`, writes them for "automatic" agreements, or for the agreementIds given. Applying needs installments.manage. */
+  assessInstallmentFees(opts?: { asOf?: string; apply?: boolean; agreementIds?: string[] }): Promise<FeeSuggestion[]>;
+  waiveInstallmentFee(feeId: string, reason: string): Promise<AgreementDetail>;
+  /** Only while no payment has been taken: the charge and fees come off the customer's account. The credit sale itself is undone by voiding the sale. */
+  cancelInstallment(id: string, reason: string): Promise<AgreementDetail>;
   /** Settings: print a short test page (optionally opening the drawer too). */
   printTestPage(openDrawer?: boolean): Promise<PrintResult>;
   /** Open the cash drawer without a sale. Managers only, because it is a "no sale" drawer opening. */
@@ -1072,6 +1101,8 @@ export const channels: (keyof TillbaseApi)[] = [
   "searchCustomers","getCustomer","createCustomer","updateCustomer","customerHistory","customerLedger",
   "adjustCustomerPoints","adjustCustomerWallet","topUpWallet","getLoyalty","setLoyalty",
   "owingCustomers","customerStatement","customerStatementText","repayCustomer","setCreditLimit","writeOffCustomer",
+  "listInstallmentPlans","saveInstallmentPlan","quoteInstallment","createInstallment","listInstallments","getInstallment","listInstallmentDues","collectInstallment",
+  "installmentReceiptText","installmentReceipt","printInstallmentReceipt","assessInstallmentFees","waiveInstallmentFee","cancelInstallment",
   "listItems","getRecipe","setRecipe","recipeCosts",
   "recordPurchase","payPurchase","listPurchases","payables",
   "createPurchaseOrder","listPurchaseOrders","receivePurchaseOrder","cancelPurchaseOrder","supplierNames","supplierStatement","reportCentre","reportHtml","printReport","saveReportPdf",

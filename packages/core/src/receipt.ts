@@ -2,6 +2,7 @@ import { formatMoney } from "./money.js";
 import { TILLBASE_FOOTER } from "./branding.js";
 import { wallClock } from "./dates.js";
 import type { Statement } from "./customers.js";
+import type { Receipt as InstallmentReceiptData } from "./installments.js";
 import type { Sale } from "./sales.js";
 import type { KitchenTicket } from "./orders.js";
 import type { Refund } from "./refunds.js";
@@ -160,6 +161,10 @@ export function formatStatement(st: Statement, opts: ReceiptOptions & { printedA
       r.kind === "sale" ? `Sale ${r.receiptNo ?? ""}`.trim()
       : r.kind === "repayment" ? `Paid back${r.method ? ` (${r.method})` : ""}`
       : r.kind === "writeoff" ? "Written off"
+      : r.kind === "charge" ? "Installment charge"
+      : r.kind === "fee" ? "Late fee"
+      : r.kind === "fee_waived" ? "Late fee waived"
+      : r.kind === "charge_removed" ? "Installment cancelled"
       : `Sale voided ${r.receiptNo ?? ""}`.trim();
     const amount = signed(r.deltaMinor);
     // Two lines per entry so nothing important is cut off on narrow paper: what happened, then the money.
@@ -306,6 +311,36 @@ export function formatDayClose(r: DayCloseReport, opts: ReceiptOptions & { print
     for (const w of r.warnings) out.push(...wrapLine(`! ${w}`, width, "  "));
   }
   out.push(line);
+  out.push(TILLBASE_FOOTER);
+  return out.join("\n");
+}
+
+
+/** The slip handed over when an installment is paid. Only numbers and the shop's own footer: no wording about rules or rights. */
+export function formatInstallmentReceipt(r: InstallmentReceiptData, opts: ReceiptOptions): string {
+  const width = opts.width ?? 32;
+  const money = (m: number) => formatMoney(m, opts.currency, opts.locale);
+  const line = "-".repeat(width);
+  const out: string[] = [];
+  out.push(opts.storeName.slice(0, width));
+  out.push("INSTALLMENT RECEIPT");
+  out.push(line);
+  out.push(row("Receipt", r.payment.receiptNo, width));
+  out.push(row("Agreement", r.agreementNumber, width));
+  if (r.saleReceiptNo) out.push(row("Sale", r.saleReceiptNo, width));
+  out.push(`${localStamp(r.payment.receivedAt)}`);
+  out.push(r.customerName.slice(0, width));
+  out.push(line);
+  for (const c of r.covered) out.push(row(c.label.slice(0, Math.max(1, width - 11)), money(c.amountMinor), width));
+  out.push(row(`PAID (${r.payment.method})`, money(r.payment.amountMinor), width));
+  if (r.payment.reference) out.push(`Ref ${r.payment.reference}`.slice(0, width));
+  out.push(line);
+  out.push(row("Paid so far", money(r.paidToDateMinor), width));
+  out.push(row("Still to pay", money(r.remainingMinor), width));
+  if (r.nextDue) out.push(row(`Next ${r.nextDue.dueDate}`, money(r.nextDue.amountMinor), width));
+  else out.push("Paid in full.");
+  out.push(line);
+  out.push(opts.footer ?? "Thank you!");
   out.push(TILLBASE_FOOTER);
   return out.join("\n");
 }

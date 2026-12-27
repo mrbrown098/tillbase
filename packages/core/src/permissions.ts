@@ -23,10 +23,15 @@ export type Permission =
   | "customers.manage"
   | "customers.view_spend"
   | "khata.use"
-  | "khata.manage";
+  | "khata.manage"
+  | "installments.view"
+  | "installments.collect"
+  | "installments.create"
+  | "installments.manage"
+  | "installments.settings";
 
 // Cashiers can find, add and attach customers (they are serving them). Changing or correcting a customer is a manager's job.
-const cashier: Permission[] = ["sell", "customers.use", "khata.use"];
+const cashier: Permission[] = ["sell", "customers.use", "khata.use", "installments.view", "installments.collect"];
 
 const manager: Permission[] = [
   ...cashier,
@@ -44,10 +49,13 @@ const manager: Permission[] = [
   "attendance.manage",
   "customers.manage",
   "khata.manage",
+  // Signing, changing or ending an agreement is a manager's job; only the owner sets the terms and the late fee rules.
+  "installments.create",
+  "installments.manage",
 ];
 
 // Profit figures and payroll are the owner's business: wages and margins are private.
-const owner: Permission[] = [...manager, "users.manage", "settings.manage", "audit.view", "finance.view", "labour.manage", "customers.view_spend"];
+const owner: Permission[] = [...manager, "users.manage", "settings.manage", "audit.view", "finance.view", "labour.manage", "customers.view_spend", "installments.settings"];
 
 const grants: Record<Role, ReadonlySet<Permission>> = {
   cashier: new Set(cashier),

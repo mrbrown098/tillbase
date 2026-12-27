@@ -70,6 +70,8 @@ import {
   withTillbaseFooter,
   formatReceipt,
   formatStatement,
+  formatInstallmentReceipt,
+  InstallmentService,
   kitchenTicketJob,
   paperForWidth,
   receiptJob,
@@ -220,6 +222,7 @@ export function createHandlers(
   const orders = new OrderService(db, receiptPrefix, clock);
   const productCsv = new ProductCsvService(db, clock);
   const customers = new CustomerService(db, clock);
+  const installments = new InstallmentService(db, clock);
   const refunds = new RefundService(db, clock);
   const audit = new AuditService(db, clock);
   /** Write one line of the audit trail. Call it inside the transaction of the thing it describes. */
@@ -875,6 +878,13 @@ export function createHandlers(
       const sale = sales.get(saleId);
       if (!sale) throw new Error("Sale not found");
       return db.transaction(() => {
+        // A sale on installments: with no payment taken yet its charge and fees come off with it; with payments it cannot be voided.
+        const agreement = installments.agreementForSale(saleId);
+        if (agreement && agreement.status !== "cancelled") {
+          if (agreement.paymentCount > 0) throw new Error("This sale is on an installment agreement that has payments, so it cannot be voided");
+          const cancelled = installments.cancel(agreement.id, `Sale ${sale.receiptNo} voided: ${reason}`, user.id);
+          note(user, { action: "installment.cancel", entity: "installment", entityId: agreement.id, summary: `Cancelled ${cancelled.number} because ${sale.receiptNo} was voided`, detail: { saleId } });
+        }
         // If the sale was rung up in an earlier shift, that shift's cash is already
         // counted and closed, so the refund comes out of today's drawer.
         if (sale.status === "completed" && sale.shiftId !== shift.id) {
@@ -904,6 +914,8 @@ export function createHandlers(
     async refundSale(input) {
       const user = authorize("refund");
       const shift = openShiftOrThrow();
+      const onInstallments = installments.agreementForSale(String((input as { saleId?: string }).saleId ?? ""));
+      if (onInstallments && onInstallments.status !== "cancelled") throw new Error("This sale is on an installment agreement, so it cannot be refunded here. Cancel the agreement first");
       return db.transaction(() => {
         const r = refunds.refund(input, { userId: user.id, userName: user.name, shiftId: shift.id });
         if (!audit.has("sale.refund", r.id)) {
@@ -1433,6 +1445,10 @@ export function createHandlers(
       // Cash paid back goes into the drawer, so it is recorded on the shift. Do both or neither.
       const shift = method === "cash" ? openShiftOrThrow() : null;
       return db.transaction(() => {
+        // Money against an installment agreement is taken on the agreement, so its dues are marked paid.
+        const held = installments.outstandingForCustomer(id);
+        const owes = customers.get(id)?.owedMinor ?? 0;
+        if (held > 0 && owes - amountMinor < held) throw new Error(`Part of what this customer owes is on installment agreements. Take those payments on the agreement. Other khata can be paid back up to ${moneyText(Math.max(0, owes - held))}`);
         const c = customers.repay(id, amountMinor, method, note, user.id);
         if (shift) shifts.addCashMovement(shift.id, user.id, amountMinor, `Khata repayment from ${c.name}`);
         return c;
@@ -1444,6 +1460,8 @@ export function createHandlers(
     },
     async writeOffCustomer(id, note, amountMinor) {
       const user = authorize("khata.manage");
+      const held = installments.outstandingForCustomer(id);
+      if (held > 0 && (customers.get(id)?.owedMinor ?? 0) - (amountMinor ?? Number.MAX_SAFE_INTEGER) < held) throw new Error("Part of what this customer owes is on installment agreements, which cannot be written off here");
       return customers.writeOff(id, note, amountMinor ?? null, user.id);
     },
     async getLoyalty() {
@@ -1935,6 +1953,103 @@ export function createHandlers(
       if (none.length === results.length) return { status: "no_printer", ...(savedTo ? { savedTo } : {}) };
       if (none.length > 0) return { status: "failed", message: "Some items have no printer to go to. Choose one for them in the printer settings.", ...(savedTo ? { savedTo } : {}) };
       return { status: "printed" };
+    },
+    async listInstallmentPlans(includeInactive) {
+      authorize("installments.view");
+      return installments.plans(includeInactive === true);
+    },
+    async saveInstallmentPlan(input) {
+      const user = authorize("installments.settings");
+      return db.transaction(() => {
+        const p = installments.savePlan(input);
+        note(user, { action: "installment.plan", entity: "installment_plan", entityId: p.id, summary: `${input.id ? "Changed" : "Added"} installment plan ${p.name}: ${p.installments} ${p.period === "custom_days" ? `every ${p.periodDays} days` : p.period === "week" ? "weekly" : "monthly"}, late fee ${p.latePolicy.kind}`, detail: { plan: p } });
+        return p;
+      })();
+    },
+    async quoteInstallment(input) {
+      authorize("installments.view");
+      return installments.quote(input);
+    },
+    async createInstallment(input) {
+      const user = authorize("installments.create");
+      return db.transaction(() => {
+        const a = installments.create({ ...input, userId: user.id });
+        note(user, { action: "installment.create", entity: "installment", entityId: a.id, summary: `Installment agreement ${a.number} for ${a.customerName}: ${moneyText(a.financedMinor)} in ${a.installments}, advance ${moneyText(a.advanceMinor)}${a.chargeMinor ? `, charge ${moneyText(a.chargeMinor)}` : ""}`, detail: { saleId: a.saleId, totalMinor: a.totalMinor, advanceMinor: a.advanceMinor, chargeMinor: a.chargeMinor, financedMinor: a.financedMinor } });
+        return a;
+      })();
+    },
+    async listInstallments(filter) {
+      authorize("installments.view");
+      return installments.list(filter ?? {});
+    },
+    async getInstallment(id) {
+      authorize("installments.view");
+      const a = installments.get(id);
+      if (!a) throw new Error("Agreement not found");
+      return a;
+    },
+    async listInstallmentDues(opts) {
+      authorize("installments.view");
+      return installments.dueList(opts ?? {});
+    },
+    async collectInstallment(id, amountMinor, method, opts) {
+      const user = authorize("installments.collect");
+      if (method !== "cash" && method !== "card") throw new Error("Choose cash or card");
+      const shift = method === "cash" ? openShiftOrThrow() : null;
+      return db.transaction(() => {
+        const before = installments.get(id);
+        const r = installments.collect(id, amountMinor, method, { ...(opts ?? {}), userId: user.id });
+        // A repeat of the same request id returns the first payment; it must not touch the drawer or the audit trail twice.
+        if (!audit.has("installment.payment", r.payment.id)) {
+          if (shift) shifts.addCashMovement(shift.id, user.id, amountMinor, `Installment ${r.agreement.number} payment from ${r.agreement.customerName}`);
+          note(user, { action: "installment.payment", entity: "installment_payment", entityId: r.payment.id, summary: `Took ${moneyText(amountMinor)} (${method}) on ${r.agreement.number} from ${r.agreement.customerName}, receipt ${r.payment.receiptNo}`, detail: { agreementId: id, amountMinor, method, outstandingBefore: before?.outstandingMinor, outstandingAfter: r.agreement.outstandingMinor } });
+        }
+        return r;
+      })();
+    },
+    async installmentReceiptText(paymentId, width) {
+      authorize("installments.view");
+      const s = settings.get();
+      return formatInstallmentReceipt(installments.receipt(paymentId), { storeName: s.storeName, currency: s.currency, locale: s.locale, width: width === 48 ? 48 : 32, footer: s.receiptFooter });
+    },
+    async installmentReceipt(paymentId) {
+      authorize("installments.view");
+      return installments.receipt(paymentId);
+    },
+    async printInstallmentReceipt(paymentId) {
+      authorize("installments.collect");
+      const r = installments.receipt(paymentId);
+      const s = settings.get();
+      const text = (w: number) => formatInstallmentReceipt(r, { storeName: s.storeName, currency: s.currency, locale: s.locale, width: w, footer: s.receiptFooter });
+      return sendJob((o) => statementJob(text(o.chars), o), { logo: true, drawer: r.payment.method === "cash", text, title: `Receipt ${r.payment.receiptNo}` });
+    },
+    async assessInstallmentFees(opts) {
+      const o = opts ?? {};
+      const user = authorize(o.apply ? "installments.manage" : "installments.view");
+      return db.transaction(() => {
+        const list = installments.assessFees({ ...o, userId: user.id });
+        if (o.apply) {
+          const wrote = list.filter((s) => (o.agreementIds ? o.agreementIds.includes(s.agreementId) : s.policyApply === "automatic"));
+          if (wrote.length) note(user, { action: "installment.fees", entity: "installment", summary: `Late fees added: ${wrote.length} fee${wrote.length === 1 ? "" : "s"} totalling ${moneyText(wrote.reduce((n, s) => n + s.amountMinor, 0))}`, detail: { fees: wrote.map((s) => ({ agreement: s.number, seq: s.seq, amountMinor: s.amountMinor })) } });
+        }
+        return list;
+      })();
+    },
+    async waiveInstallmentFee(feeId, reason) {
+      const user = authorize("installments.manage");
+      return db.transaction(() => {
+        const a = installments.waiveFee(feeId, reason, user.id);
+        note(user, { action: "installment.fee_waive", entity: "installment_fee", entityId: feeId, summary: `Waived a late fee on ${a.number}: ${reason.trim()}`, detail: { agreementId: a.id } });
+        return a;
+      })();
+    },
+    async cancelInstallment(id, reason) {
+      const user = authorize("installments.manage");
+      return db.transaction(() => {
+        const a = installments.cancel(id, reason, user.id);
+        note(user, { action: "installment.cancel", entity: "installment", entityId: id, summary: `Cancelled ${a.number}: ${reason.trim()}`, detail: { saleId: a.saleId } });
+        return a;
+      })();
     },
     async printStatement(customerId) {
       authorize("khata.use");
