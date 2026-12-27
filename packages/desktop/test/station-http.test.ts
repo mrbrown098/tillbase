@@ -117,6 +117,22 @@ describe("station HTTP", () => {
     expect((await api.listStations())[0]).toMatchObject({ name: "Kitchen", status: "paired" });
   });
 
+  it("marks one line, bumps a ticket, lists it as recent and recalls it over HTTP", async () => {
+    await on();
+    const { session } = await kitchenSession();
+    const o = sent();
+    const b = (await post("board", {}, bearer(session))).json().data;
+    const lineId = b.tickets[0].items[0].id;
+    expect(b.tickets[0].items[0].status).toBe("new");
+    expect((await post("itemStatus", { orderId: o.id, itemIds: [lineId], status: "ready" }, bearer(session))).json().data).toMatchObject({ to: "ready" });
+    expect((await post("bump", { orderId: o.id }, bearer(session))).json().data).toMatchObject({ to: "served" });
+    expect((await post("board", {}, bearer(session))).json().data.tickets).toHaveLength(0);
+    expect((await post("recent", {}, bearer(session))).json().data.tickets).toMatchObject([{ orderId: o.id }]);
+    expect((await post("recall", { orderId: o.id }, bearer(session))).json().data).toMatchObject({ to: "ready" });
+    expect((await post("recall", { orderId: o.id }, bearer(session))).status).toBeLessThan(500);
+    expect((await post("bump", { orderId: o.id })).status).toBe(401); // no session, no change
+  });
+
   it("a session in the request body is ignored: only the header counts", async () => {
     await on();
     const { session } = await kitchenSession();

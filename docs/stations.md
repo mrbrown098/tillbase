@@ -19,7 +19,8 @@ Please know:
 - Outside the shop: the same optional tunnel idea as the phone view (docs/owner-view.md). Set the tunnel host for stations separately; the tunnel must point at the stations port. It is optional, the shop computer must be on, and it is only as safe as your tunnel account.
 
 ## Behaviour a kitchen should know
-- One **status per order**, shared by every screen: "Ready" on the bar marks the whole order ready. Screens limited to categories only decide what they show, not what the status means. (Per-station status is a possible later change.)
+- Every **line has its own status** (new, preparing, ready, served). A screen changes only the lines it can see: the bar marking its drinks "Ready" does not mark the kitchen's food ready. The order as a whole is as far along as its least advanced line, so it is "ready" only when every line is. Lines added later start as "new" while earlier ones keep their progress.
+- **Bump** (served) takes a ticket off that screen. **Recent** lists what that screen served in the last 30 minutes, and **Recall** brings a ticket back as "ready". Both are per screen: the kitchen's bump does not hide the bar's lines. A cancelled order cannot be recalled. Repeating a bump or a recall (a double tap, a slow connection) is harmless.
 - Adding items to a served order puts it back on the board as **new**.
 - A cancelled or paid order disappears from the board at the next update.
 - The board never shows customer names, phone numbers, addresses or prices.
@@ -41,11 +42,22 @@ All calls: `POST /api/station/<op>` with `Content-Type: application/json`, small
 
 **Owner API (`TillbaseApi`, owner only, audited):** `listStations`, `addStation`, `newStationCode`, `renameStation`, `removeStation`, `getStationServer`, `setStationServer({ enabled, port, lan, tunnelHost? })`, `setStationCategories(stationId, categoryIds)`. `getStationServer()` also returns whether the listener is really up and why not, if it is not.
 
+### Line and bump operations
+`POST /api/station/<op>` with the session in the `Authorization: Bearer` header:
+- `itemStatus` `{ orderId, itemIds[], status }` marks chosen lines (at most 200), all of which must be on this screen's board.
+- `bump` `{ orderId }` marks every line this screen can see "served".
+- `recent` `{}` returns the board shape for tickets this screen served lately.
+- `recall` `{ orderId }` returns those lines to "ready".
+Every board line now carries `id` and `status`. `setStatus` still works and sets every line the screen can see. Changes are audited as `kitchen.status`, `kitchen.bump` and `kitchen.recall` with the station's name.
+
+### Threat notes (line status)
+A station can only touch lines it can see (its categories), checked on the server for every call, so a bar cannot change kitchen lines by guessing ids. Ids are checked to belong to the order. Counters offices and unpaired devices get 403 or 401 as before. Bump and recall carry no personal data and no prices. The worst a stolen kitchen token can do is move tickets forward or back; it cannot read customer data, sell, refund or change settings. Revoking the station cuts it off at its next request.
+
 ## What is stored
 Tables `stations`, `station_pairings`, `station_config`, `station_categories`, `kitchen_events` (migrations 23 and 24). Only hashes of the pairing code and the station token are stored. `kitchen_events` is a change counter (last 5,000 kept), written by database triggers on the order tables, so every way an order changes is covered.
 
 ## Limits and open items
 - Not tested on a real kitchen tablet, and not through a real tunnel.
-- The status is per order (above).
+- Status is per line, and a bar and a kitchen each bump their own lines (above). There is no "undo" of a bump after 30 minutes; the order stays served.
 - Printing a ticket when an order is sent is the print-routing change (docs/printing.md).
 - No renderer screen yet for adding stations (W2).
