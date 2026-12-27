@@ -79,10 +79,24 @@ const COLUMN_SPECS: ColumnSpec[] = [
   { field: "active", aliases: ["active", "is_active", "enabled", "status"] },
 ];
 
+/** Replace each "(...)" with a space. Plain index moves, so a long run of "(" cannot make it slow (a regex for this can). */
+function stripBrackets(raw: string): string {
+  let out = "";
+  let i = 0;
+  while (i < raw.length) {
+    const open = raw.indexOf("(", i);
+    if (open < 0) break;
+    const close = raw.indexOf(")", open + 1);
+    if (close < 0) break;
+    out += raw.slice(i, open) + " ";
+    i = close + 1;
+  }
+  return out + raw.slice(i);
+}
+
 /** "Sale Price (PKR)" and "item code" both become plain lookup keys. */
 export function normalizeHeading(raw: string): string {
-  const key = raw
-    .replace(/\([^)]*\)/g, " ")
+  const key = stripBrackets(raw)
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "_");
   // Trim underscores with plain index moves: a regex such as /^_+|_+$/ can take quadratic time on long input.
