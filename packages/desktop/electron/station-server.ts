@@ -109,6 +109,8 @@ export class StationServer {
       if (req.method === "OPTIONS") return this.json(res, 405, { ok: false, code: "BAD_REQUEST", message: "Not allowed" }, { Allow: "GET, HEAD, POST" });
       const url = new URL(req.url ?? "/", "http://local");
       const client = via ? via.client : req.socket.remoteAddress ?? "unknown";
+      // For a service manager or a monitor: says the server is up, nothing else.
+      if (url.pathname === "/healthz") return this.send(res, 200, req.method === "HEAD" ? "" : "ok", "text/plain; charset=utf-8", { "Cache-Control": "no-store" });
       if (url.pathname === "/api/station/events") return this.events(req, res, client);
       if (url.pathname.startsWith("/api/pos/")) return this.pos(req, res, url.pathname, client);
       if (url.pathname.startsWith("/api/")) return this.api(req, res, url.pathname, client);
