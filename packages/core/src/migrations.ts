@@ -1255,6 +1255,78 @@ export const migrations: Migration[] = [
       BEGIN SELECT RAISE(ABORT, 'A fee cannot be changed. Waive it with a reason instead.'); END;
     `,
   },
+  {
+    version: 28,
+    // Retail phase 1 (additive). Extra barcodes per item, items sold by weight, and stock counts (a sheet, counted quantities, then adjustments).
+    sql: `
+      ALTER TABLE products ADD COLUMN sold_by_weight INTEGER NOT NULL DEFAULT 0 CHECK (sold_by_weight IN (0, 1));
+
+      -- Extra codes for one item (or one version of it). The item's own products.barcode / variants.barcode keep working as before.
+      CREATE TABLE product_barcodes (
+        barcode     TEXT PRIMARY KEY CHECK (length(trim(barcode)) > 0),
+        product_id  TEXT NOT NULL REFERENCES products(id),
+        variant_id  TEXT REFERENCES variants(id),
+        created_at  TEXT NOT NULL
+      );
+      CREATE INDEX idx_product_barcodes_product ON product_barcodes(product_id);
+      -- A code can belong to one thing only, across all three places codes live.
+      CREATE TRIGGER product_barcodes_unique BEFORE INSERT ON product_barcodes
+      WHEN EXISTS (SELECT 1 FROM products WHERE barcode = NEW.barcode) OR EXISTS (SELECT 1 FROM variants WHERE barcode = NEW.barcode)
+      BEGIN SELECT RAISE(ABORT, 'That barcode is already used by another item'); END;
+      CREATE TRIGGER products_barcode_not_extra_ins BEFORE INSERT ON products
+      WHEN NEW.barcode IS NOT NULL AND EXISTS (SELECT 1 FROM product_barcodes WHERE barcode = NEW.barcode)
+      BEGIN SELECT RAISE(ABORT, 'That barcode is already used by another item'); END;
+      CREATE TRIGGER products_barcode_not_extra_upd BEFORE UPDATE OF barcode ON products
+      WHEN NEW.barcode IS NOT NULL AND EXISTS (SELECT 1 FROM product_barcodes WHERE barcode = NEW.barcode)
+      BEGIN SELECT RAISE(ABORT, 'That barcode is already used by another item'); END;
+      CREATE TRIGGER variants_barcode_not_extra_ins BEFORE INSERT ON variants
+      WHEN NEW.barcode IS NOT NULL AND EXISTS (SELECT 1 FROM product_barcodes WHERE barcode = NEW.barcode)
+      BEGIN SELECT RAISE(ABORT, 'That barcode is already used by another item'); END;
+      CREATE TRIGGER variants_barcode_not_extra_upd BEFORE UPDATE OF barcode ON variants
+      WHEN NEW.barcode IS NOT NULL AND EXISTS (SELECT 1 FROM product_barcodes WHERE barcode = NEW.barcode)
+      BEGIN SELECT RAISE(ABORT, 'That barcode is already used by another item'); END;
+
+      CREATE TABLE stock_counts (
+        id          TEXT PRIMARY KEY,
+        number      TEXT NOT NULL UNIQUE,
+        name        TEXT NOT NULL CHECK (length(trim(name)) > 0),
+        status      TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'posted', 'cancelled')),
+        note        TEXT,
+        user_id     TEXT,
+        created_at  TEXT NOT NULL,
+        closed_at   TEXT,
+        closed_by   TEXT
+      );
+      -- expected_qty is what the books said when the sheet was made. counted_qty stays NULL until someone counts it.
+      CREATE TABLE stock_count_lines (
+        id           TEXT PRIMARY KEY,
+        count_id     TEXT NOT NULL REFERENCES stock_counts(id),
+        product_id   TEXT NOT NULL REFERENCES products(id),
+        variant_id   TEXT REFERENCES variants(id),
+        name         TEXT NOT NULL,
+        unit         TEXT NOT NULL,
+        expected_qty REAL NOT NULL,
+        counted_qty  REAL CHECK (counted_qty IS NULL OR counted_qty >= 0),
+        counted_at   TEXT,
+        counted_by   TEXT,
+        adjusted_qty REAL
+      );
+      CREATE UNIQUE INDEX idx_stock_count_lines_key ON stock_count_lines(count_id, product_id, IFNULL(variant_id, ''));
+      CREATE INDEX idx_stock_count_lines_count ON stock_count_lines(count_id);
+      -- A posted or cancelled count is a record: lines stop changing and nothing is deleted.
+      CREATE TRIGGER stock_count_lines_locked BEFORE UPDATE ON stock_count_lines
+      WHEN (SELECT status FROM stock_counts WHERE id = OLD.count_id) <> 'open'
+        AND NOT (OLD.adjusted_qty IS NULL AND NEW.adjusted_qty IS NOT NULL AND NEW.counted_qty IS OLD.counted_qty)
+      BEGIN SELECT RAISE(ABORT, 'A closed stock count cannot be changed'); END;
+      CREATE TRIGGER stock_count_lines_no_delete BEFORE DELETE ON stock_count_lines
+      BEGIN SELECT RAISE(ABORT, 'A stock count cannot be deleted'); END;
+      CREATE TRIGGER stock_counts_no_delete BEFORE DELETE ON stock_counts
+      BEGIN SELECT RAISE(ABORT, 'A stock count cannot be deleted'); END;
+      CREATE TRIGGER stock_counts_closed_final BEFORE UPDATE ON stock_counts
+      WHEN OLD.status <> 'open'
+      BEGIN SELECT RAISE(ABORT, 'A closed stock count cannot be changed'); END;
+    `,
+  },
 ];
 
 /** Apply any migrations that have not run yet. Safe to call on every start. */

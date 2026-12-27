@@ -163,3 +163,5 @@ export type {
   LatePolicy, LateKind, Terms, Plan as InstallmentPlan, PlanInput as InstallmentPlanInput, Quote as InstallmentQuote, DueLine as InstallmentDueLine, Period, ChargeMode, Allocation, AgreementStatus, AgreementSummary, AgreementDetail, CreateInput as InstallmentCreateInput,
   Goods as InstallmentGoods, Guarantor as InstallmentGuarantor, Due as InstallmentDue, Fee as InstallmentFee, Payment as InstallmentPayment, DueListRow, FeeSuggestion, Receipt as InstallmentReceipt,
 } from "./installments.js";
+export { BarcodeService, WeighService, StockCountService, parseScaleReading, convertReading, isWeightUnit } from "./retail.js";
+export type { ItemBarcode, ScaleReading, Weighing, CountStatus, CountLine, CountSummary, CountDetail, CountScope, WeightUnit } from "./retail.js";

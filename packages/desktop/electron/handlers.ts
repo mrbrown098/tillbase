@@ -2,6 +2,9 @@ import { createHash } from "node:crypto";
 import { networkInterfaces } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  BarcodeService,
+  WeighService,
+  StockCountService,
   CategoryService,
   ItemCatalogService,
   CatalogCsvService,
@@ -223,6 +226,9 @@ export function createHandlers(
   const productCsv = new ProductCsvService(db, clock);
   const customers = new CustomerService(db, clock);
   const installments = new InstallmentService(db, clock);
+  const barcodes = new BarcodeService(db, clock);
+  const weighing = new WeighService(db);
+  const stockCounts = new StockCountService(db, clock);
   const refunds = new RefundService(db, clock);
   const audit = new AuditService(db, clock);
   /** Write one line of the audit trail. Call it inside the transaction of the thing it describes. */
@@ -2050,6 +2056,92 @@ export function createHandlers(
         note(user, { action: "installment.cancel", entity: "installment", entityId: id, summary: `Cancelled ${a.number}: ${reason.trim()}`, detail: { saleId: a.saleId } });
         return a;
       })();
+    },
+    // ---- Retail pack, phase 1 ----
+    async listItemBarcodes(productId) {
+      authorize("sell");
+      return barcodes.list(productId);
+    },
+    async addItemBarcode(productId, code, variantId) {
+      const user = authorize("products.manage");
+      return db.transaction(() => {
+        const b = barcodes.add(productId, code, variantId);
+        const name = products.get(productId)?.name ?? productId;
+        note(user, { action: "product.barcode_add", entity: "product", entityId: productId, summary: `Added barcode ${b.barcode} to ${name}`, detail: { barcode: b.barcode, variantId: b.variantId } });
+        return b;
+      })();
+    },
+    async removeItemBarcode(code) {
+      const user = authorize("products.manage");
+      db.transaction(() => {
+        const b = barcodes.remove(code);
+        const name = products.get(b.productId)?.name ?? b.productId;
+        note(user, { action: "product.barcode_remove", entity: "product", entityId: b.productId, summary: `Removed barcode ${b.barcode} from ${name}`, detail: { barcode: b.barcode } });
+      })();
+    },
+    async setSoldByWeight(productId, on) {
+      const user = authorize("products.manage");
+      db.transaction(() => {
+        weighing.setSoldByWeight(productId, on);
+        const p = products.get(productId)!;
+        note(user, { action: "product.sold_by_weight", entity: "product", entityId: productId, summary: `${p.name} is ${on ? "now" : "no longer"} sold by weight`, detail: { on, unit: p.unit } });
+      })();
+      return one(productId);
+    },
+    async weighItem(productId, reading) {
+      authorize("sell");
+      return weighing.weigh(productId, reading);
+    },
+    async createStockCount(input) {
+      const user = authorize("stock.adjust");
+      return db.transaction(() => {
+        const c = stockCounts.create({ ...input, userId: user.id });
+        note(user, { action: "stockcount.create", entity: "stock_count", entityId: c.id, summary: `Started stock count ${c.number} "${c.name}" (${c.lines} lines)`, detail: { lines: c.lines } });
+        return c;
+      })();
+    },
+    async listStockCounts(status) {
+      authorize("stock.adjust");
+      return stockCounts.list(status);
+    },
+    async getStockCount(id) {
+      authorize("stock.adjust");
+      return stockCounts.get(id);
+    },
+    async recordStockCount(countId, key, qty, opts) {
+      const user = authorize("stock.adjust");
+      return stockCounts.record(countId, key, qty, { add: opts?.add, userId: user.id });
+    },
+    async clearStockCountLine(countId, lineId) {
+      authorize("stock.adjust");
+      stockCounts.clear(countId, lineId);
+      return stockCounts.get(countId);
+    },
+    async postStockCount(id, opts) {
+      const user = authorize("stock.adjust");
+      return db.transaction(() => {
+        const c = stockCounts.post(id, { userId: user.id, uncountedAsZero: opts?.uncountedAsZero });
+        const changed = c.rows.filter((r) => r.adjustedQty);
+        note(user, { action: "stockcount.post", entity: "stock_count", entityId: id, summary: `Posted stock count ${c.number}: ${changed.length} item${changed.length === 1 ? "" : "s"} adjusted`, detail: { adjustments: changed.slice(0, 200).map((r) => ({ name: r.name, expected: r.expectedQty, counted: r.countedQty, adjusted: r.adjustedQty })), uncountedAsZero: opts?.uncountedAsZero === true } });
+        return c;
+      })();
+    },
+    async cancelStockCount(id) {
+      const user = authorize("stock.adjust");
+      return db.transaction(() => {
+        const c = stockCounts.cancel(id, user.id);
+        note(user, { action: "stockcount.cancel", entity: "stock_count", entityId: id, summary: `Cancelled stock count ${c.number}` });
+        return c;
+      })();
+    },
+    async stockCountSheetText(id, width) {
+      authorize("stock.adjust");
+      return stockCounts.sheetText(id, width);
+    },
+    async printStockCountSheet(id) {
+      authorize("stock.adjust");
+      const text = (w: number) => stockCounts.sheetText(id, w);
+      return sendJob((o) => statementJob(text(o.chars), o), { text, title: "Stock count sheet" });
     },
     async printStatement(customerId) {
       authorize("khata.use");

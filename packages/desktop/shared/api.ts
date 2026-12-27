@@ -32,6 +32,7 @@ import type {
   PriceGridResult,
   VariantInput,
   InstallmentPlan, InstallmentPlanInput, InstallmentQuote, Terms as InstallmentTerms, InstallmentCreateInput, AgreementDetail, AgreementSummary, AgreementStatus, DueListRow, FeeSuggestion, InstallmentReceipt, InstallmentPayment,
+  ItemBarcode, Weighing, CountStatus, CountLine, CountSummary, CountDetail, CountScope,
 } from "@tillbase/core";
 import type { AdView } from "../electron/ads.js";
 import type { UpdateInfo } from "../electron/updates.js";
@@ -602,6 +603,7 @@ export type {
   DataCheckResult,
   ComputerCheck,
   InstallmentPlan, InstallmentPlanInput, InstallmentQuote, Terms as InstallmentTerms, InstallmentCreateInput, AgreementDetail, AgreementSummary, AgreementStatus, DueListRow, FeeSuggestion, InstallmentReceipt, InstallmentPayment,
+  ItemBarcode, Weighing, CountStatus, CountLine, CountSummary, CountDetail, CountScope,
 } from "@tillbase/core";
 
 /** The choices on the catalogue import screen. */
@@ -1021,6 +1023,27 @@ export interface TillbaseApi {
   waiveInstallmentFee(feeId: string, reason: string): Promise<AgreementDetail>;
   /** Only while no payment has been taken: the charge and fees come off the customer's account. The credit sale itself is undone by voiding the sale. */
   cancelInstallment(id: string, reason: string): Promise<AgreementDetail>;
+
+  // ---- Retail pack, phase 1 ----
+  /** Extra barcodes of an item (its own code is on the item). Needs sell. */
+  listItemBarcodes(productId: string): Promise<ItemBarcode[]>;
+  /** One code belongs to one thing only. Needs products.manage. */
+  addItemBarcode(productId: string, code: string, variantId?: string | null): Promise<ItemBarcode>;
+  removeItemBarcode(code: string): Promise<void>;
+  /** Price is then per unit (kg, g, lb, oz, l, ml) and the till takes a weight. Needs products.manage. */
+  setSoldByWeight(productId: string, on: boolean): Promise<ProductWithStock>;
+  /** Turn what a scale sent (text or a number in the item's unit) into a quantity and a line total. Sells nothing. Needs sell. */
+  weighItem(productId: string, reading: string | number): Promise<Weighing>;
+  /** Stock count: a sheet, counted quantities, then one adjustment per difference. All need stock.adjust. */
+  createStockCount(input: Omit<CountScope, "userId">): Promise<CountDetail>;
+  listStockCounts(status?: CountStatus): Promise<CountSummary[]>;
+  getStockCount(id: string): Promise<CountDetail>;
+  recordStockCount(countId: string, key: { lineId?: string; productId?: string; variantId?: string | null }, qty: number, opts?: { add?: boolean }): Promise<CountLine>;
+  clearStockCountLine(countId: string, lineId: string): Promise<CountDetail>;
+  postStockCount(id: string, opts?: { uncountedAsZero?: boolean }): Promise<CountDetail>;
+  cancelStockCount(id: string): Promise<CountDetail>;
+  stockCountSheetText(id: string, width?: number): Promise<string>;
+  printStockCountSheet(id: string): Promise<PrintResult>;
   /** Settings: print a short test page (optionally opening the drawer too). */
   printTestPage(openDrawer?: boolean): Promise<PrintResult>;
   /** Open the cash drawer without a sale. Managers only, because it is a "no sale" drawer opening. */
@@ -1103,6 +1126,7 @@ export const channels: (keyof TillbaseApi)[] = [
   "owingCustomers","customerStatement","customerStatementText","repayCustomer","setCreditLimit","writeOffCustomer",
   "listInstallmentPlans","saveInstallmentPlan","quoteInstallment","createInstallment","listInstallments","getInstallment","listInstallmentDues","collectInstallment",
   "installmentReceiptText","installmentReceipt","printInstallmentReceipt","assessInstallmentFees","waiveInstallmentFee","cancelInstallment",
+  "listItemBarcodes","addItemBarcode","removeItemBarcode","setSoldByWeight","weighItem","createStockCount","listStockCounts","getStockCount","recordStockCount","clearStockCountLine","postStockCount","cancelStockCount","stockCountSheetText","printStockCountSheet",
   "listItems","getRecipe","setRecipe","recipeCosts",
   "recordPurchase","payPurchase","listPurchases","payables",
   "createPurchaseOrder","listPurchaseOrders","receivePurchaseOrder","cancelPurchaseOrder","supplierNames","supplierStatement","reportCentre","reportHtml","printReport","saveReportPdf",
