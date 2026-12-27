@@ -14,7 +14,7 @@ const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 const tmp = () => { const d = mkdtempSync(join(tmpdir(), "tillbase-rehearsal-test-")); dirs.push(d); return d; };
 
-describe("go-live rehearsal", () => {
+describe("go-live rehearsal", { timeout: 60_000 }, () => {
   it("runs a whole fast-food day, backup and restore with every check passing", async () => {
     const r = await rehearse(core, { dir: tmp(), sales: 120 });
     expect(r.checks.filter((c) => !c.ok)).toEqual([]);

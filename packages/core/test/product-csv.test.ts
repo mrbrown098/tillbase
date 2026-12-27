@@ -191,6 +191,12 @@ describe("reading the values people type", () => {
   it("normalises headings from other systems", () => {
     expect(normalizeHeading("Sale Price (PKR)")).toBe("sale_price");
     expect(normalizeHeading("  Item Code ")).toBe("item_code");
+    expect(normalizeHeading("Name (a) (b) x")).toBe("name_x");
+    expect(normalizeHeading("((unclosed")).toBe("unclosed");
+    // A very long run of "(" must stay fast.
+    const t0 = Date.now();
+    normalizeHeading("(".repeat(200_000));
+    expect(Date.now() - t0).toBeLessThan(500);
     expect(normalizeHeading("GST %")).toBe("gst");
     expect(normalizeHeading("Track Stock?")).toBe("track_stock");
   });
