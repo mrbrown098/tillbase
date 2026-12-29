@@ -7,10 +7,13 @@
 //   node scripts/check-electron-installed.mjs
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { join, resolve } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
 
 const root = resolve(fileURLToPath(import.meta.url), "..", "..");
-const electron = join(root, "node_modules", "electron");
+// Electron may sit at the top of node_modules or nested under packages/desktop (npm decides, depending on
+// what else wants the same dependencies), so ask Node where the desktop app would load it from.
+const electron = dirname(createRequire(join(root, "packages", "desktop", "package.json")).resolve("electron/package.json"));
 const dist = join(electron, "dist");
 const fail = (msg) => {
   console.error(`FAIL: ${msg}`);
@@ -22,7 +25,7 @@ if (!existsSync(dist)) fail(`${dist.replace(root, ".")} is missing`);
 const files = readdirSync(dist);
 if (files.length === 0) fail(`${dist.replace(root, ".")} is empty`);
 const pathTxt = join(electron, "path.txt");
-if (!existsSync(pathTxt)) fail("node_modules/electron/path.txt is missing");
+if (!existsSync(pathTxt)) fail("electron/path.txt is missing");
 const binary = join(dist, readFileSync(pathTxt, "utf8").trim());
 if (!existsSync(binary)) fail(`the Electron program named in path.txt is missing: ${binary.replace(root, ".")}`);
-console.log(`OK: Electron binary present (${binary.replace(root, ".")}), ${files.length} files in node_modules/electron/dist.`);
+console.log(`OK: Electron binary present (${binary.replace(root, ".")}), ${files.length} files in electron/dist.`);

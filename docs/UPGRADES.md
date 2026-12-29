@@ -1,0 +1,18 @@
+# Platform upgrades
+
+How Tillbase's platform pieces (Electron, better-sqlite3, Vite, TypeScript) are moved forward, and what each step changed or broke. One small pull request per step; each is checked with the full CI and the real-app scripts before it is merged.
+
+## How a step is checked
+1. `npm run typecheck`, `npm test` (core and desktop), run by CI on Linux, Windows and macOS.
+2. The SQLite native module is prepared for the new Electron (`npm run rebuild -w @tillbase/desktop`, prebuilt first, compiled if needed).
+3. The real app is started and driven by Playwright: `scripts/smoke.mjs` (first run), `scripts/e2e-reports.mjs`, `scripts/e2e-purchase-orders.mjs`, `scripts/e2e-checkout.mjs`, and the other `scripts/e2e-*.mjs`.
+4. CI's Installers job builds the installers for each OS, and `scripts/smoke-installer.mjs` launches the built app.
+
+Checked in a Linux container with a virtual display only. Real Windows and macOS machines are covered by CI runners, not by hand.
+
+## Electron (from 33 to the current stable)
+Electron supports the latest three major versions, so each step goes up exactly one major.
+
+| Step | Electron | What changed in Tillbase | What broke |
+|---|---|---|---|
+| 1 | 33 → 34 (34.5.8) | `package.json` range; lockfile. npm now keeps Electron in `packages/desktop/node_modules` (its `@types/node` differs from the root one). Scripts that assumed Electron at the top of `node_modules` (`check-electron-installed.mjs`, the Playwright launchers in `scripts/`) now ask Node where the desktop package loads it from. | Nothing in the app. The script assumption above. |

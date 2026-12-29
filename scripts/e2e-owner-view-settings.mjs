@@ -86,7 +86,7 @@ const post = async (port, op, body, session) => {
   const res = await fetch(`http://127.0.0.1:${port}/api/owner/${op}`, { method: "POST", headers: { "Content-Type": "application/json", ...(session ? { Authorization: `Bearer ${session}` } : {}) }, body: JSON.stringify(body) });
   return res.json();
 };
-const app = await electron.launch({ args: launchArgs, cwd: join(root, "packages", "desktop"), env, timeout: 60_000 });
+const app = await electron.launch({ executablePath: electronBinary, args: launchArgs, cwd: join(root, "packages", "desktop"), env, timeout: 60_000 });
 let failed = false;
 let page;
 try {
