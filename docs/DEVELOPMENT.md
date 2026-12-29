@@ -52,7 +52,7 @@ npm run build -w @tillbase/core   # the desktop package reads core from dist/, r
 npm run app                # prepare SQLite for Electron, build everything, open the app
 ```
 
-`better-sqlite3` is a native module and Electron and plain Node need different builds. `npm run rebuild -w @tillbase/desktop` (also run by `npm run app`) downloads the prebuilt Electron binary, and compiles from source only if that fails. After running the app, run `npm run rebuild:node` before tests.
+`better-sqlite3` is a native module. Since version 13 it ships one prebuilt Node-API binary per system and CPU (`prebuilds/`), which plain Node and every Electron version load as it is, so nothing has to be built or switched between running the app and running tests. `npm run rebuild -w @tillbase/desktop` (also run by `npm run app`) just confirms that file is there; only on a system without a shipped binary does it fall back to downloading or compiling one. The Electron program file itself is downloaded by `npm install` (from Electron 42 on, by `scripts/ensure-electron.mjs`).
 
 ## Testing standard
 

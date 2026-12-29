@@ -1,12 +1,13 @@
 // Checks that the SQLite native module inside every unpacked build in packages/desktop/release was
-// compiled for that build's operating system and CPU. This catches the classic installer bug (a
+// compiled for that build's operating system and CPU. (better-sqlite3 13+ ships prebuilds/<system>-<cpu>.node, and only the one for the build's own system is checked;
+// older versions had build/Release/better_sqlite3.node. Both are understood.) This catches the classic installer bug (a
 // Linux or wrong-CPU binary shipped inside a Windows or macOS app), including for builds that cannot
 // be launched on the machine that made them, such as an Intel mac app built on an Apple Silicon runner.
 // It reads only the file header. The smoke tests are the real proof that an app starts.
 //
 //   node scripts/verify-native.mjs [release-dir]
 import { closeSync, existsSync, openSync, readSync, readdirSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(fileURLToPath(import.meta.url), "..", "..");
@@ -14,12 +15,12 @@ const release = resolve(process.argv[2] ?? join(root, "packages", "desktop", "re
 
 /** Expected platform and CPU for each electron-builder output folder name. */
 const expectations = {
-  "win-unpacked": { format: "pe", cpu: "x64" },
-  "win-arm64-unpacked": { format: "pe", cpu: "arm64" },
-  mac: { format: "macho", cpu: "x64" },
-  "mac-arm64": { format: "macho", cpu: "arm64" },
-  "linux-unpacked": { format: "elf", cpu: "x64" },
-  "linux-arm64-unpacked": { format: "elf", cpu: "arm64" },
+  "win-unpacked": { format: "pe", cpu: "x64", prebuild: "win32-x64" },
+  "win-arm64-unpacked": { format: "pe", cpu: "arm64", prebuild: "win32-arm64" },
+  mac: { format: "macho", cpu: "x64", prebuild: "darwin-x64" },
+  "mac-arm64": { format: "macho", cpu: "arm64", prebuild: "darwin-arm64" },
+  "linux-unpacked": { format: "elf", cpu: "x64", prebuild: "linux-x64" },
+  "linux-arm64-unpacked": { format: "elf", cpu: "arm64", prebuild: "linux-arm64" },
 };
 
 function header(file) {
@@ -63,13 +64,13 @@ function readMachine(file, offset) {
   }
 }
 
-function findNative(dir) {
+function findNative(dir, prebuild) {
   const hits = [];
   const walk = (d) => {
     for (const name of readdirSync(d)) {
       const p = join(d, name);
       if (statSync(p).isDirectory()) walk(p);
-      else if (name === "better_sqlite3.node") hits.push(p);
+      else if (name === "better_sqlite3.node" || (name === `${prebuild}.node` && basename(d) === "prebuilds" && p.includes("better-sqlite3"))) hits.push(p);
     }
   };
   walk(dir);
@@ -87,9 +88,9 @@ for (const name of readdirSync(release)) {
   const want = expectations[name];
   const dir = join(release, name);
   if (!want || !statSync(dir).isDirectory()) continue;
-  const files = findNative(dir);
+  const files = findNative(dir, want.prebuild);
   if (files.length === 0) {
-    console.error(`FAIL ${name}: better_sqlite3.node not found`);
+    console.error(`FAIL ${name}: the SQLite binary (${want.prebuild}.node or better_sqlite3.node) was not found`);
     bad++;
     continue;
   }
