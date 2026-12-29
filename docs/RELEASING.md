@@ -9,8 +9,8 @@ For version `X.Y.Z` the release workflow produces exactly these files:
 | Operating system | File | Notes |
 |---|---|---|
 | Windows 10/11, 64-bit | `Tillbase-X.Y.Z-win-x64-setup.exe` | Installer wizard. Installs for the current user, no administrator rights needed. |
-| macOS, Apple Silicon (M1 and newer) | `Tillbase-X.Y.Z-mac-arm64.dmg` | Open it and drag Tillbase to Applications. |
-| macOS, Intel | `Tillbase-X.Y.Z-mac-x64.dmg` | Same. |
+| macOS, Apple Silicon (M1 and newer) | `Tillbase-X.Y.Z-mac-arm64.dmg` | macOS 13 (Ventura) or newer. Open it and drag Tillbase to Applications. |
+| macOS, Intel | `Tillbase-X.Y.Z-mac-x64.dmg` | macOS 13 (Ventura) or newer. Same. |
 | Linux, 64-bit | `Tillbase-X.Y.Z-linux-x86_64.AppImage` | Runs anywhere: `chmod +x` it and double-click. |
 | Debian, Ubuntu and similar | `Tillbase-X.Y.Z-linux-amd64.deb` | `sudo apt install ./Tillbase-X.Y.Z-linux-amd64.deb` |
 | all | `SHA256SUMS.txt` | Checksums, so a download can be verified. |
