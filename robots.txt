@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://mrbrown098.github.io/tillbase/sitemap.xml
