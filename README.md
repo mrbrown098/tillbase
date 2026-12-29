@@ -14,11 +14,13 @@ No subscription. No per-user fees. No internet needed.
 ![Platforms](https://img.shields.io/badge/Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-supported-blue)
 ![Offline first](https://img.shields.io/badge/works-offline-orange)
 
-[**Download**](https://github.com/mrbrown098/tillbase/releases) &nbsp;·&nbsp; [Why Tillbase](#why-tillbase) &nbsp;·&nbsp; [What it does](#what-it-does) &nbsp;·&nbsp; [Compare](docs/COMPARISON.md) &nbsp;·&nbsp; [Roadmap](#roadmap) &nbsp;·&nbsp; [Support the project](#support-the-project)
+[**Website**](https://mrbrown098.github.io/tillbase/) &nbsp;·&nbsp; [**Download**](https://github.com/mrbrown098/tillbase/releases) &nbsp;·&nbsp; [Why Tillbase](#why-tillbase) &nbsp;·&nbsp; [What it does](#what-it-does) &nbsp;·&nbsp; [Compare](docs/COMPARISON.md) &nbsp;·&nbsp; [Roadmap](#roadmap) &nbsp;·&nbsp; [Support the project](#support-the-project)
 
 <img src="docs/screenshots/money.png" alt="Tillbase Money screen: profit, where every rupee of sales went, running costs and wages" width="88%">
 
 </div>
+
+**Tillbase POS** is free, open-source POS software for shops, restaurants and fast-food outlets: a complete offline point of sale with checkout, kitchen orders, stock, wages and profit in one app. Your data stays in one file on your own computer, with no subscription and no account. See the [Tillbase website](https://mrbrown098.github.io/tillbase/) for screenshots and downloads, or the [releases page](https://github.com/mrbrown098/tillbase/releases).
 
 > **Status: early but usable (v0.6).** Everything listed under "What it does" is built and tested. Pharmacy-specific features (batches, expiry blocking, prescriptions) are **not built yet**. **Tillbase is not yet approved for FBR, PRA or SRB tax-authority integration.** Do not rely on it for tax filing until that exists.
 
