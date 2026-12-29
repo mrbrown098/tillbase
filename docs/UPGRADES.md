@@ -21,3 +21,4 @@ Electron supports the latest three major versions, so each step goes up exactly 
 | 4 | 36 → 37 (37.10.3) | Package range and lockfile only. | Nothing found by typecheck or the real-app scripts. |
 | 5 | 37 → 38 (38.8.6) | Package range and lockfile only. | Nothing found by typecheck or the real-app scripts. Operating system support: Electron 38 no longer runs on macOS 11 (macOS 12 or later). Linux Wayland sessions now run natively by default (the `ELECTRON_OZONE_PLATFORM_HINT` variable was removed). |
 | 6 | 38 → 39 (39.8.10) | Package range and lockfile only. | Nothing found by typecheck or the real-app scripts. Listed by Electron: popups opened with `window.open` are always resizable; the `--host-rules` switch is deprecated (not used here). |
+| 7 | 39 → 40 (40.10.6) | Package range and lockfile only. | Nothing found by typecheck or the real-app scripts. Listed by Electron: direct `clipboard` use from renderers is deprecated (the renderer does not use it). |
