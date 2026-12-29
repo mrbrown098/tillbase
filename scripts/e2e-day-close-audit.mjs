@@ -78,7 +78,7 @@ if (process.platform === "linux") launchArgs.push("--no-sandbox", "--disable-gpu
 const problems = [];
 
 const { formatMoney } = await import(new URL("../packages/core/dist/money.js", import.meta.url).href);
-const app = await electron.launch({ args: launchArgs, cwd: join(root, "packages", "desktop"), env, timeout: 60_000 });
+const app = await electron.launch({ executablePath: electronBinary, args: launchArgs, cwd: join(root, "packages", "desktop"), env, timeout: 60_000 });
 let failed = false;
 let page;
 try {

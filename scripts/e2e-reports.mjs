@@ -86,7 +86,7 @@ const has = (cmd) => spawnSync(cmd, ["-v"], { encoding: "utf8" }).error === unde
 const havePoppler = has("pdftotext") && has("pdfinfo");
 
 const problems = [];
-const app = await electron.launch({ args: launchArgs, cwd: join(root, "packages", "desktop"), env, timeout: 60_000 });
+const app = await electron.launch({ executablePath: electronBinary, args: launchArgs, cwd: join(root, "packages", "desktop"), env, timeout: 60_000 });
 let failed = false;
 let page;
 try {

@@ -16,6 +16,7 @@
 import { mkdirSync, mkdtempSync, existsSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
 
@@ -66,7 +67,8 @@ let page;
 try {
   note(dev ? "launching the built app from packages/desktop" : `launching ${exe}`);
   app = await electron.launch({
-    ...(exe ? { executablePath: exe } : {}),
+    // Without --exe, use the Electron the desktop package depends on (npm may nest it under packages/desktop).
+    executablePath: exe ?? createRequire(join(root, "packages", "desktop", "package.json"))("electron"),
     args: launchArgs,
     cwd: dev ? join(root, "packages", "desktop") : undefined,
     env,
