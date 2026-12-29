@@ -19,7 +19,7 @@
     "screenshots": "npm run build -w @tillbase/core && npm run rebuild -w @tillbase/desktop && npm run build -w @tillbase/desktop && node scripts/screenshots.mjs"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12"
   },
   "devDependencies": {
     "playwright-core": "^1.65.1"
