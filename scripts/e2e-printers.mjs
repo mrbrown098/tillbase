@@ -208,10 +208,12 @@ try {
   log("routes are saved, by kind and by category, and cleared by choosing the main printer");
 
   // ---- the PDF copy ------------------------------------------------------------------------------------------------------------------------------------------------
-  await page.getByLabel(/Save a PDF copy/).check();
+  // The box is controlled by the saved setting and changes after the save returns, so click it and read the saved
+  // value from the app (Playwright's check()/uncheck() insist the box flips instantly, which depends on timing).
+  await page.getByLabel(/Save a PDF copy/).click();
   await page.waitForTimeout(400);
   assert.equal((await page.evaluate(() => window.tillbase.listPrinters())).pdfFallback, true);
-  await page.getByLabel(/Save a PDF copy/).uncheck();
+  await page.getByLabel(/Save a PDF copy/).click();
   await page.waitForTimeout(400);
   assert.equal((await page.evaluate(() => window.tillbase.listPrinters())).pdfFallback, false);
 
