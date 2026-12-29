@@ -1,3 +1,4 @@
+import { defaultPrinterName } from "./default-printer.js";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -120,7 +121,9 @@ void app.whenReady().then(async () => {
   const listSystem = async () => {
     const win = BrowserWindow.getAllWindows()[0];
     if (!win) return [];
-    return (await win.webContents.getPrintersAsync()).map((p) => ({ name: p.name, isDefault: !!p.isDefault }));
+    // Electron 36 removed PrinterInfo.isDefault, so ask the operating system which one is the default.
+    const [list, def] = await Promise.all([win.webContents.getPrintersAsync(), defaultPrinterName()]);
+    return list.map((p) => ({ name: p.name, isDefault: def !== null && p.name === def }));
   };
   // The owner phone view: nothing listens until the owner switches it on in settings.
   const ownerViewSettings = new OwnerViewService(db);
