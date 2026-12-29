@@ -16,3 +16,4 @@ Electron supports the latest three major versions, so each step goes up exactly 
 | Step | Electron | What changed in Tillbase | What broke |
 |---|---|---|---|
 | 1 | 33 → 34 (34.5.8) | `package.json` range; lockfile. npm now keeps Electron in `packages/desktop/node_modules` (its `@types/node` differs from the root one). Scripts that assumed Electron at the top of `node_modules` (`check-electron-installed.mjs`, the Playwright launchers in `scripts/`) now ask Node where the desktop package loads it from. | Nothing in the app. The script assumption above. |
+| 2 | 34 → 35 (35.7.5) | Package range and lockfile only. The printers e2e script now clicks the PDF-copy checkbox and reads the saved value, instead of check()/uncheck(). | Nothing in the app. The e2e script assumed the controlled checkbox flips instantly; it changes after the save returns, and Chromium 134 exposed that timing. |
