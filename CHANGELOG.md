@@ -4,7 +4,7 @@ All notable changes to Tillbase are listed here, newest first. The format follow
 
 ## [Unreleased]
 
-## [0.7.0] - 2026-12-19
+## [0.7.0] - 2026-12-29
 
 The catalogue release: sizes, options and deals at the till, loading a whole menu from a spreadsheet, refunds, and a safety copy before every update. Existing shop data is upgraded automatically (database migrations 10 to 22); a checked copy is made first.
 
@@ -15,13 +15,17 @@ The catalogue release: sizes, options and deals at the till, loading a whole men
 - **Refunds.** From a sale, choose the items and quantities, a reason and the method, confirm, and print a slip. Stock goes back, cash refunds come out of the open shift, and every refund is recorded. There is a list of recent refunds.
 - **Safety copy before an update.** Before a newer version upgrades your data, Tillbase saves a checked copy first and keeps the newest three. If it cannot, it says so in plain words and lets you close the program or continue.
 - **Day close and audit log.** A Day close screen shows the day's sales, refunds, net takings, money by method and the cash drawer (exact, short or over), with the shifts and anything to check; move to earlier days. Profit shows only to people who may see it. The owner also gets an Audit log of who did what, with filters. Cashiers see neither.
+- **Printers screen.** Owner-only page to choose the receipt printer (an installed Windows/macOS/Linux printer or a network printer), set the cash drawer pin and pulse, send a test page, add more printers, and choose which printer prints receipts, kitchen tickets and day-close reports. Checked against stand-in printers only; **not yet tried on real printer hardware**, so test your printer before relying on it.
+- **Owner phone view (off by default).** An owner-only settings screen turns on a read-only page you open from your phone on the shop network: today's sales, the day close, top items and low stock. Phones are paired with a short-lived code and can be removed at any time; nothing is sent to any cloud. For use away from the shop there is an optional mode for your own secure tunnel (steps in docs/owner-view.md). The connection on the shop network is plain HTTP, so use it only on a network you trust.
 - **The shop's own calendar.** "Today", report periods, dates on screen and the dates in exported files follow the shop's time zone and the day cut-off you chose, not the computer's clock. With a 4 a.m. cut-off, a sale at 1 a.m. belongs to the previous day.
 
 ### Behind the scenes (not yet visible in screens)
-- Printing to an installed Windows printer with no network (raw receipt commands), cash drawer settings, and a printer test. **There is no screen to choose it yet**; use the first-run setup script (`--list-printers`, `--system-printer`).
+- Stations: pair kitchen, counter and office screens to the shop computer, a live kitchen feed with per-item status, bump and recall, a POS interface over the network for browser stations, and a headless server mode with service files. **There are no screens for these yet**, and nothing here has been tried on real tablets or printers.
+- Installments: plans, advance, schedule, payments, late-fee rules (off by default) and receipts, in the engine only. No screens yet; not tax or legal advice.
+- Retail: extra barcodes per item, items sold by weight, and stock counts, in the engine only. No screens and no scale hardware support yet.
+- Printing to an installed printer with no network (raw receipt commands) and print routing to several printers, with a PDF fallback (Latin text only).
 - A "check my data" test for your database (and stricter write safety), a print-the-day-close function, and a Business Packs design document (retail and pharmacy plans; design only).
 - Stock per size, stock for deals, and options that use up ingredients, with receiving supplier orders by size. The catalogue spreadsheet can carry per-size stock.
-- A read-only owner phone view served by the shop computer (off by default, paired phones, no cloud, no tracking), with an optional mode for use behind your own secure tunnel, and a simple phone page. **It cannot be switched on from a settings screen yet**, so do not rely on it in this version.
 - A first-run setup script, a private menu import script that keeps a customer's menu out of the code, a till speed check, and a full-day rehearsal used to test releases.
 
 ### Added (reports)
