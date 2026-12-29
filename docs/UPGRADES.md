@@ -36,3 +36,10 @@ Checked: 751 core and 466 desktop tests on Node 22; the real-app scripts on Elec
 | 10 | 42 → 43 (43.10.1) | Package range and lockfile only (needs the better-sqlite3 13 PR below it). | Nothing found by typecheck or the real-app scripts. Listed by Electron: dialogs without a `defaultPath` now open in Downloads; `NativeImage.toBitmap()` is normalised to sRGB; frameless-window corners on Linux changed. |
 | 11 | 43 → 44 (44.13.3) | Package range and lockfile. `docs/RELEASING.md` now says the macOS installers need macOS 13 or newer. | Nothing found by typecheck or the real-app scripts. **Operating system support:** Electron 44 no longer runs on macOS 12 (macOS 13 or later), and drops 32-bit Windows and 32-bit ARM Linux (no installer for those was ever built). Also listed: the `clipboard` module is removed from renderers (the renderer does not use it), `app.isUnityRunning()` removed, `openAsHidden` login item option removed (not used). |
 | 12 | 44 → 45 (45.8.2) | Package range and lockfile only. | Nothing found by typecheck or the real-app scripts (the preload script does not use the removed shims). Listed by Electron: sandboxed preload scripts lose the `events`, `timers` and `url` shims plus `Buffer`, `setImmediate` and `clearImmediate`; the synchronous `safeStorage` methods are deprecated for removal in 46 (not used); `contentTracing` JSON output removed (not used). Electron 45.8.2 is the latest stable; 46 is still in beta. |
+
+## Vite and TypeScript
+One major at a time, after the Electron steps. The React 19 move of the renderer is separate work and is not part of these steps; only the build tools change here.
+
+| Step | Change | What changed in Tillbase | What broke |
+|---|---|---|---|
+| V1 | Vite 5.4 → 6.4 (6.4.6), `@vitejs/plugin-react` 4.3 → 4.7 | `packages/desktop/package.json` and lockfile (one Vite in the tree; Vitest 3 accepts Vite 6). | Nothing found. Full typecheck, 751 core and 466 desktop tests, renderer and Electron builds, and seven real-app scripts (smoke, reports, purchase orders, checkout, refund, printers, responsive layout) pass. |
