@@ -1404,13 +1404,24 @@ export function createHandlers(
       if (!c) throw new Error("Customer not found");
       return c;
     },
+    // Customer audit lines name the customer and what changed, never the phone number or address themselves.
     async createCustomer(input) {
-      authorize("customers.use");
-      return customers.create(input);
+      const user = authorize("customers.use");
+      return db.transaction(() => {
+        const c = customers.create(input);
+        note(user, { action: "customer.create", entity: "customer", entityId: c.id, summary: `Added customer ${c.name}`, detail: { fields: Object.keys(input).filter((k) => (input as unknown as Record<string, unknown>)[k]) } });
+        return c;
+      })();
     },
     async updateCustomer(id, patch) {
-      authorize("customers.manage");
-      return customers.update(id, patch);
+      const user = authorize("customers.manage");
+      return db.transaction(() => {
+        const before = customers.get(id);
+        const c = customers.update(id, patch);
+        const changed = Object.keys(patch).filter((k) => JSON.stringify((before as unknown as Record<string, unknown> | undefined)?.[k] ?? null) !== JSON.stringify((c as unknown as Record<string, unknown>)[k] ?? null));
+        if (changed.length) note(user, { action: "customer.update", entity: "customer", entityId: id, summary: `Changed customer ${c.name}: ${changed.join(", ")}`, detail: { changed } });
+        return c;
+      })();
     },
     async customerHistory(id) {
       const user = authorize("customers.manage");
@@ -1420,22 +1431,31 @@ export function createHandlers(
       authorize("customers.manage");
       return customers.ledger(id);
     },
-    async adjustCustomerPoints(id, delta, note) {
+    async adjustCustomerPoints(id, delta, reason) {
       const user = authorize("customers.manage");
-      return customers.adjustPoints(id, delta, note, user.id);
+      return db.transaction(() => {
+        const c = customers.adjustPoints(id, delta, reason, user.id);
+        note(user, { action: "customer.points_adjust", entity: "customer", entityId: id, summary: `Adjusted points for ${c.name} by ${delta > 0 ? "+" : ""}${delta}: ${reason}`, detail: { delta, reason } });
+        return c;
+      })();
     },
-    async adjustCustomerWallet(id, deltaMinor, note) {
+    async adjustCustomerWallet(id, deltaMinor, reason) {
       const user = authorize("customers.manage");
-      return customers.adjustWallet(id, deltaMinor, note, user.id);
+      return db.transaction(() => {
+        const c = customers.adjustWallet(id, deltaMinor, reason, user.id);
+        note(user, { action: "customer.wallet_adjust", entity: "customer", entityId: id, summary: `Adjusted wallet of ${c.name} by ${deltaMinor > 0 ? "+" : "-"}${moneyText(Math.abs(deltaMinor))}: ${reason}`, detail: { deltaMinor, reason } });
+        return c;
+      })();
     },
-    async topUpWallet(id, amountMinor, method, note) {
+    async topUpWallet(id, amountMinor, method, memo) {
       const user = authorize("customers.manage");
       if (method !== "cash" && method !== "card") throw new Error("Choose cash or card for the top-up");
       // Cash put in a wallet goes into the drawer, so it is recorded on the shift. Do both or neither.
       const shift = method === "cash" ? openShiftOrThrow() : null;
       return db.transaction(() => {
-        const c = customers.topUp(id, amountMinor, [method === "cash" ? "Cash" : "Card", note?.trim()].filter(Boolean).join(" · "), user.id);
+        const c = customers.topUp(id, amountMinor, [method === "cash" ? "Cash" : "Card", memo?.trim()].filter(Boolean).join(" · "), user.id);
         if (shift) shifts.addCashMovement(shift.id, user.id, amountMinor, `Wallet top-up for ${c.name}`);
+        note(user, { action: "customer.wallet_topup", entity: "customer", entityId: id, summary: `Wallet top-up for ${c.name}: ${moneyText(amountMinor)} by ${method}`, detail: { amountMinor, method } });
         return c;
       })();
     },
@@ -1459,7 +1479,7 @@ export function createHandlers(
         footer: s.receiptFooter,
       });
     },
-    async repayCustomer(id, amountMinor, method, note) {
+    async repayCustomer(id, amountMinor, method, memo) {
       const user = authorize("khata.use");
       if (method !== "cash" && method !== "card") throw new Error("Choose cash or card for the repayment");
       // Cash paid back goes into the drawer, so it is recorded on the shift. Do both or neither.
@@ -1469,20 +1489,32 @@ export function createHandlers(
         const held = installments.outstandingForCustomer(id);
         const owes = customers.get(id)?.owedMinor ?? 0;
         if (held > 0 && owes - amountMinor < held) throw new Error(`Part of what this customer owes is on installment agreements. Take those payments on the agreement. Other khata can be paid back up to ${moneyText(Math.max(0, owes - held))}`);
-        const c = customers.repay(id, amountMinor, method, note, user.id);
+        const c = customers.repay(id, amountMinor, method, memo, user.id);
         if (shift) shifts.addCashMovement(shift.id, user.id, amountMinor, `Khata repayment from ${c.name}`);
+        note(user, { action: "khata.repay", entity: "customer", entityId: id, summary: `Khata repayment from ${c.name}: ${moneyText(amountMinor)} by ${method}`, detail: { amountMinor, method } });
         return c;
       })();
     },
     async setCreditLimit(id, limitMinor) {
-      authorize("khata.manage");
-      return customers.setCreditLimit(id, limitMinor);
+      const user = authorize("khata.manage");
+      return db.transaction(() => {
+        const before = customers.get(id)?.creditLimitMinor ?? null;
+        const c = customers.setCreditLimit(id, limitMinor);
+        note(user, { action: "khata.credit_limit", entity: "customer", entityId: id, summary: `Credit limit of ${c.name}: ${before === null ? "none" : moneyText(before)} to ${limitMinor === null ? "none" : moneyText(limitMinor)}`, detail: { fromMinor: before, toMinor: limitMinor } });
+        return c;
+      })();
     },
-    async writeOffCustomer(id, note, amountMinor) {
+    async writeOffCustomer(id, reason, amountMinor) {
       const user = authorize("khata.manage");
       const held = installments.outstandingForCustomer(id);
       if (held > 0 && (customers.get(id)?.owedMinor ?? 0) - (amountMinor ?? Number.MAX_SAFE_INTEGER) < held) throw new Error("Part of what this customer owes is on installment agreements, which cannot be written off here");
-      return customers.writeOff(id, note, amountMinor ?? null, user.id);
+      return db.transaction(() => {
+        const owedBefore = customers.get(id)?.owedMinor ?? 0;
+        const c = customers.writeOff(id, reason, amountMinor ?? null, user.id);
+        const wrote = owedBefore - c.owedMinor;
+        note(user, { action: "khata.writeoff", entity: "customer", entityId: id, summary: `Wrote off ${moneyText(wrote)} owed by ${c.name}: ${reason}`, detail: { amountMinor: wrote, reason } });
+        return c;
+      })();
     },
     async getLoyalty() {
       authorize("customers.use");
@@ -1531,6 +1563,7 @@ export function createHandlers(
         if (fromDrawer && (input.method ?? "cash") === "cash") {
           drawerOut(user, p.paidMinor, `Purchase${p.supplier ? ` from ${p.supplier}` : ""}`);
         }
+        note(user, { action: "purchase.record", entity: "purchase", entityId: p.id, summary: `Recorded purchase${p.supplier ? ` from ${p.supplier}` : ""}: ${moneyText(p.totalMinor)}, paid ${moneyText(p.paidMinor)}`, detail: { totalMinor: p.totalMinor, paidMinor: p.paidMinor, items: input.items.length, fromDrawer } });
         return p;
       })();
     },
@@ -1539,6 +1572,7 @@ export function createHandlers(
       return db.transaction(() => {
         const p = purchases.pay(id, amountMinor, method);
         if (fromDrawer && method === "cash") drawerOut(user, amountMinor, `Paid supplier${p.supplier ? ` ${p.supplier}` : ""}`);
+        note(user, { action: "purchase.pay", entity: "purchase", entityId: id, summary: `Paid ${moneyText(amountMinor)} to ${p.supplier ?? "supplier"} by ${method}`, detail: { amountMinor, method, fromDrawer } });
         return p;
       })();
     },
@@ -1554,7 +1588,11 @@ export function createHandlers(
     // ---- Supplier purchase orders --------------------------------------------
     async createPurchaseOrder(input) {
       const user = authorize("purchases.manage");
-      return purchaseOrders.create({ ...input, userId: user.id });
+      return db.transaction(() => {
+        const o = purchaseOrders.create({ ...input, userId: user.id });
+        note(user, { action: "purchase_order.create", entity: "purchase_order", entityId: o.id, summary: `Created order ${o.code} for ${o.supplier}`, detail: { lines: input.lines.length } });
+        return o;
+      })();
     },
     async listPurchaseOrders(status) {
       authorize("purchases.manage");
@@ -1567,12 +1605,17 @@ export function createHandlers(
         if (fromDrawer && (input.method ?? "cash") === "cash") {
           drawerOut(user, input.paidMinor ?? 0, `Delivery ${order.code} from ${order.supplier}`);
         }
+        note(user, { action: "purchase_order.receive", entity: "purchase_order", entityId: id, summary: `Received delivery for order ${order.code} from ${order.supplier}`, detail: { paidMinor: input.paidMinor ?? 0, fromDrawer } });
         return order;
       })();
     },
     async cancelPurchaseOrder(id, reason) {
-      authorize("purchases.manage");
-      return purchaseOrders.cancel(id, reason);
+      const user = authorize("purchases.manage");
+      return db.transaction(() => {
+        const o = purchaseOrders.cancel(id, reason);
+        note(user, { action: "purchase_order.cancel", entity: "purchase_order", entityId: id, summary: `Cancelled order ${o.code}${reason ? `: ${reason}` : ""}`, detail: { reason: reason ?? null } });
+        return o;
+      })();
     },
     async supplierNames() {
       authorize("purchases.manage");
@@ -1609,20 +1652,29 @@ export function createHandlers(
       return expenses.categories();
     },
     async addExpenseCategory(name) {
-      authorize("expenses.manage");
-      return expenses.addCategory(name);
+      const user = authorize("expenses.manage");
+      return db.transaction(() => {
+        const c = expenses.addCategory(name);
+        note(user, { action: "expense.category_add", entity: "expense_category", entityId: c.id, summary: `Added expense category ${c.name}` });
+        return c;
+      })();
     },
     async addExpense(input, fromDrawer = false) {
       const user = authorize("expenses.manage");
       return db.transaction(() => {
         const e = expenses.add({ ...input, userId: user.id });
         if (fromDrawer && e.method === "cash") drawerOut(user, e.amountMinor, e.description);
+        note(user, { action: "expense.add", entity: "expense", entityId: e.id, summary: `Recorded expense ${moneyText(e.amountMinor)}: ${e.description}`, detail: { amountMinor: e.amountMinor, method: e.method, spentOn: e.spentOn, fromDrawer } });
         return e;
       })();
     },
     async voidExpense(id, reason) {
-      authorize("expenses.manage");
-      return expenses.void(id, reason);
+      const user = authorize("expenses.manage");
+      return db.transaction(() => {
+        const e = expenses.void(id, reason);
+        note(user, { action: "expense.void", entity: "expense", entityId: id, summary: `Voided expense ${moneyText(e.amountMinor)} (${e.description}): ${reason}`, detail: { amountMinor: e.amountMinor, reason } });
+        return e;
+      })();
     },
     async listExpenses(from, to) {
       authorize("expenses.manage");
