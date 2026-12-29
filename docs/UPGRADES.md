@@ -43,3 +43,4 @@ One major at a time, after the Electron steps. The React 19 move of the renderer
 | Step | Change | What changed in Tillbase | What broke |
 |---|---|---|---|
 | V1 | Vite 5.4 → 6.4 (6.4.6), `@vitejs/plugin-react` 4.3 → 4.7 | `packages/desktop/package.json` and lockfile (one Vite in the tree; Vitest 3 accepts Vite 6). | Nothing found. Full typecheck, 751 core and 466 desktop tests, renderer and Electron builds, and seven real-app scripts (smoke, reports, purchase orders, checkout, refund, printers, responsive layout) pass. |
+| V2 | Vite 6 → 7 (7.3.8) | `packages/desktop/package.json`, lockfile. Root `engines.node` is now `>=22.12` (Vite 7 needs Node 20.19 or 22.12 or newer). | Nothing found. Same checks as V1 pass. |
