@@ -24,10 +24,7 @@ files:
   - "!node_modules/@tillbase/**"
   - "!node_modules/better-sqlite3/deps/**"
   - "!node_modules/better-sqlite3/src/**"
-  - "!node_modules/better-sqlite3/build/Release/obj/**"
-  - "!node_modules/better-sqlite3/build/Release/.deps/**"
-  - "!node_modules/better-sqlite3/build/Release/sqlite3.a"
-  - "!node_modules/better-sqlite3/build/Release/test_extension.node"
+  - "!node_modules/better-sqlite3/binding.gyp"
 
 # The owner phone page (built by packages/portal/build.mjs) is served by the phone-view server from resources/portal.
 extraResources:
@@ -48,9 +45,9 @@ asar: true
 asarUnpack:
   - "**/node_modules/better-sqlite3/**"
 
-# Rebuild (or download the prebuilt binary of) better-sqlite3 for the Electron version and the
-# target platform and architecture of each installer.
-npmRebuild: true
+# better-sqlite3 13+ ships a Node-API binary per platform and CPU in prebuilds/, loaded as it is by any Electron
+# version, so there is nothing to rebuild at packaging time. (Rebuilding would try to compile it from source.)
+npmRebuild: false
 
 # The packaged app's name decides the app-data folder (userData). Without this it would be
 # "@tillbase/desktop". With it, the database lives in the normal per-user folder:
@@ -63,6 +60,11 @@ extraMetadata:
 
 win:
   icon: build/icon.ico
+  # Only this system's SQLite binary goes into the installer.
+  files:
+    - "!node_modules/better-sqlite3/prebuilds/linux*"
+    - "!node_modules/better-sqlite3/prebuilds/darwin*"
+    - "!node_modules/better-sqlite3/prebuilds/win32-arm64.node"
   target:
     - target: nsis
       arch: [x64]
@@ -79,6 +81,9 @@ nsis:
 
 mac:
   icon: build/icon.icns
+  files:
+    - "!node_modules/better-sqlite3/prebuilds/linux*"
+    - "!node_modules/better-sqlite3/prebuilds/win32*"
   category: public.app-category.business
   target:
     - target: dmg
@@ -97,6 +102,11 @@ dmg:
 
 linux:
   icon: build/icon.png
+  files:
+    - "!node_modules/better-sqlite3/prebuilds/darwin*"
+    - "!node_modules/better-sqlite3/prebuilds/win32*"
+    - "!node_modules/better-sqlite3/prebuilds/linux-arm64.node"
+    - "!node_modules/better-sqlite3/prebuilds/linuxmusl*"
   executableName: tillbase
   syncDesktopName: true
   category: Office
