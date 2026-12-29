@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tillbase: free, offline point of sale for shops and restaurants</title>
+<meta name="description" content="Free, open-source business suite for shops, restaurants and fast-food outlets. Sell, cook, stock, pay staff and see your profit. Works offline on Windows, macOS and Linux.">
+<link rel="icon" href="https://raw.githubusercontent.com/mrbrown098/tillbase/main/docs/assets/logo.svg">
+<meta property="og:title" content="Tillbase: free point of sale that shows your profit">
+<meta property="og:image" content="https://mrbrown098.github.io/tillbase/docs/screenshots/money.png">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700&family=Figtree:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:#f4faf9;--card:#fff;--ink:#0d2b29;--mute:#4c6764;--line:#cfe3e0;--teal:#0b6b64;--amber:#f5a524}
+@media(prefers-color-scheme:dark){:root{--bg:#081917;--card:#0f2825;--ink:#e8f5f3;--mute:#9dbab6;--line:#204340;--teal:#5fd0c4}}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Figtree,system-ui,sans-serif}
+h1,h2,h3{font-family:"Bricolage Grotesque",system-ui,sans-serif;line-height:1.1;margin:0 0 .5em}
+h1{font-size:clamp(2.4rem,7vw,4.6rem)}h2{font-size:clamp(1.7rem,4vw,2.5rem)}
+a{color:var(--teal)}img{max-width:100%;height:auto}
+.wrap{max-width:1040px;margin:auto;padding:0 20px}
+section{padding:56px 0}.center{text-align:center}.mute{color:var(--mute)}
+nav{display:flex;flex-wrap:wrap;gap:18px;align-items:center;padding-top:16px}
+nav a{text-decoration:none;color:var(--ink)}
+nav .brand{display:flex;gap:8px;align-items:center;margin-right:auto;font-weight:600}
+.btn{display:inline-block;padding:12px 22px;border:2px solid var(--amber);border-radius:10px;background:var(--amber);color:#1d1400!important;font-weight:600;text-decoration:none}
+.ghost{background:none;color:var(--ink)!important}
+.tabs{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-bottom:16px}
+.tabs button{font:inherit;padding:8px 16px;border-radius:99px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+.tabs button[aria-pressed=true]{background:#0b6b64;color:#fff}
+.shot{border:1px solid var(--line);border-radius:14px;display:block;margin:auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px}
+.list{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:0 36px}
+.list div{border-top:1px solid var(--line);padding:18px 0}
+footer{border-top:1px solid var(--line);padding:32px 0;font-size:.95rem}
+nav{position:sticky;top:0;z-index:5;background:var(--bg);padding-bottom:12px}
+header section{padding-bottom:28px}
+.frame{background:linear-gradient(160deg,#14877e,#0b5550);padding:clamp(8px,2.5vw,24px);border-radius:20px}
+.gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:20px}
+.gallery figure{margin:0}.gallery figcaption{color:var(--mute);padding-top:8px}
+details{border-top:1px solid var(--line);padding:14px 0}summary{cursor:pointer;font-weight:600}
+section[id]{scroll-margin-top:60px}
+</style>
+<!-- MONETAG: paste your In-Page Push OR Vignette tag on the next line. Do not use Popunder, Push or MultiTag. -->
+
+</head>
+<body>
+<nav class="wrap">
+ <a class="brand" href="#"><img src="https://raw.githubusercontent.com/mrbrown098/tillbase/main/docs/assets/logo.svg" width="34" height="34" alt="">Tillbase</a>
+ <a href="#features">Features</a><a href="#screens">Screenshots</a><a href="#faq">FAQ</a><a href="#download">Download</a><a href="docs/COMPARISON.html">Compare</a><a href="https://github.com/mrbrown098/tillbase">GitHub</a>
+</nav>
+
+<header class="wrap center">
+<section>
+ <img src="https://raw.githubusercontent.com/mrbrown098/tillbase/main/docs/assets/logo.svg" width="110" height="110" alt="Tillbase logo">
+ <h1>Is your shop really making money?</h1>
+ <p class="mute">Tillbase is a free point of sale for shops, restaurants and fast-food outlets. It runs your counter, kitchen, stock and wages, then shows where every rupee went.</p>
+ <p><a class="btn" href="#download">Download Tillbase</a> <a class="btn ghost" href="#features">See what it does</a></p>
+ <p class="mute">Free and open source. No subscription. Works without internet on Windows, macOS and Linux.</p>
+</section>
+<div class="tabs">
+ <button aria-pressed="true" data-img="money" data-alt="Money screen showing profit and costs">See your profit</button>
+ <button aria-pressed="false" data-img="checkout" data-alt="Checkout screen">Sell at the counter</button>
+ <button aria-pressed="false" data-img="orders" data-alt="Open orders with token numbers">Take orders</button>
+ <button aria-pressed="false" data-img="kitchen" data-alt="Kitchen order board">Run the kitchen</button>
+</div>
+<div class="frame"><img class="shot" id="shot" src="https://raw.githubusercontent.com/mrbrown098/tillbase/main/docs/screenshots/money.png" alt="Money screen showing profit and costs"></div>
+<p class="mute">Real screenshots of a made-up demo shop.</p>
+</header>
+
+<main class="wrap">
+<section>
+ <h2>Why it exists</h2>
+ <p>Paid POS systems charge every month, often just for a till and a few reports. And many shop owners still can't tell what a dish costs them or what is left after wages and rent. Tillbase gives you the daily tools and answers that question, with your data kept on your own computer.</p>
+</section>
+
+<section id="features">
+ <h2>One app for the whole shop</h2>
+ <div class="list">
+  <div><h3>Checkout</h3>Barcode scanning, discounts, tax, split payments and 58 or 80 mm receipts.</div>
+  <div><h3>Orders and kitchen</h3>Dine-in, takeaway and delivery tokens, add-ons, split bills and a live kitchen board.</div>
+  <div><h3>Stock and real costs</h3>Recipes, food cost per dish, purchases, supplier orders and low-stock warnings.</div>
+  <div><h3>Customers and khata</h3>Loyalty points, a prepaid wallet, credit limits, repayments and statements.</div>
+  <div><h3>Staff and wages</h3>PIN roles, shifts, blind cash count, attendance, payroll and advances.</div>
+  <div><h3>Safe data</h3>One local database with daily backups and checked restore. No account, no cloud.</div>
+ </div>
+</section>
+
+<section id="screens">
+ <h2>More of the app</h2>
+ <div class="gallery"><figure><a href="https://raw.githubusercontent.com/mrbrown098/tillbase/main/docs/screenshots/menu.png"><img class="shot" loading="lazy" src="https://raw.githubusercontent.com/mrbrown098/tillbase/main/docs/screenshots/menu.png" alt="Menu and stock"></a><figcaption>Menu and stock</figcaption></figure><figure><a href="https://raw.githubusercontent.com/mrbrown098/tillbase/main/docs/screenshots/checkout-bank-transfer.png"><img class="shot" loading="lazy" src="https://raw.githubusercontent.com/mrbrown098/tillbase/main/docs/screenshots/checkout-bank-transfer.png" alt="Paying by bank transfer"></a><figcaption>Paying by bank transfer</figcaption></figure><figure><a href="https://raw.githubusercontent.com/mrbrown098/tillbase/main/docs/screenshots/checkout-split-bank-transfer.png"><img class="shot" loading="lazy" src="https://raw.githubusercontent.com/mrbrown098/tillbase/main/docs/screenshots/checkout-split-bank-transfer.png" alt="Splitting a payment"></a><figcaption>Splitting a payment</figcaption></figure></div>
+</section>
+
+<section id="download">
+ <h2>Download version 0.6.0</h2>
+ <div class="grid">
+  <div class="card"><h3>Windows</h3><p><a class="btn" data-f="win-x64-setup.exe">Download .exe</a></p><p class="mute">On "unknown publisher", choose More info, then Run anyway.</p></div>
+  <div class="card"><h3>macOS</h3><p><a class="btn" data-f="mac-arm64.dmg">Apple Silicon</a> <a class="btn ghost" data-f="mac-x64.dmg">Intel</a></p><p class="mute">First time, right-click the app and choose Open.</p></div>
+  <div class="card"><h3>Linux</h3><p><a class="btn" data-f="linux-x86_64.AppImage">AppImage</a> <a class="btn ghost" data-f="linux-amd64.deb">.deb</a></p><p class="mute">64-bit.</p></div>
+ </div>
+ <p>Then create the owner account, choose your kind of business and add your first items. <a href="https://github.com/mrbrown098/tillbase/releases">All releases and checksums</a></p>
+</section>
+
+<section>
+ <h2>Know before you install</h2>
+ <p>Tillbase is early but usable. It is <strong>not approved for FBR, PRA or SRB tax integration</strong>, so do not rely on it for tax filing. Pharmacy features such as batches and expiry blocking are not built yet. The installers are not code-signed yet.</p>
+</section>
+
+<section id="faq">
+ <h2>Common questions</h2>
+ <details><summary>Is it really free?</summary><p>Yes. It is MIT licensed, with no paid tier and no limit on staff or items.</p></details><details><summary>Do I need internet?</summary><p>No. Sales are saved on your own computer and keep working during an outage.</p></details><details><summary>Can I use it on a phone?</summary><p>No. It is a desktop app for Windows, macOS and Linux.</p></details><details><summary>Is it available in Urdu?</summary><p>Not yet. The Urdu interface and receipts are on the roadmap.</p></details><details><summary>Which printers work?</summary><p>58 and 80 mm receipts. Direct printing works with network thermal printers; USB and Bluetooth printers use the system print window for now.</p></details>
+</section>
+
+<section class="card">
+ <h2>Help keep it free</h2>
+ <p>Tillbase has no company or investors behind it. If your business sells printers, scanners, packaging or other shop supplies, you can sponsor the project.</p>
+ <p><a class="btn" href="https://github.com/mrbrown098/tillbase/issues/new?title=Sponsor:%20your%20business%20name">Become a sponsor</a> <a class="btn ghost" href="https://github.com/mrbrown098/tillbase">Star on GitHub</a></p>
+</section>
+
+<section id="privacy">
+ <h2>Privacy on this website</h2>
+ <p class="mute">This website may show ads from Monetag. When ads are on, the ad provider may use cookies or similar technology and receive details such as your IP address and browser. This applies to the website only. The Tillbase app sends nothing about your shop.</p>
+</section>
+</main>
+
+<footer><div class="wrap">Tillbase, MIT licensed. <a href="docs/ROADMAP.html">Roadmap</a> · <a href="docs/TROUBLESHOOTING.html">Help</a> · <a href="https://github.com/mrbrown098/tillbase/issues">Report a problem</a> · <a href="#privacy">Privacy</a></div></footer>
+
+<script>
+document.querySelectorAll("[data-f]").forEach(a => a.href =
+  "https://github.com/mrbrown098/tillbase/releases/download/v0.6.0/Tillbase-0.6.0-" + a.dataset.f);
+
+const tabs = document.querySelectorAll(".tabs button"), shot = document.getElementById("shot");
+tabs.forEach(b => b.onclick = () => {
+  tabs.forEach(t => t.setAttribute("aria-pressed", t === b));
+  shot.src = "https://raw.githubusercontent.com/mrbrown098/tillbase/main/docs/screenshots/" + b.dataset.img + ".png";
+  shot.alt = b.dataset.alt;
+});
+</script>
+</body>
+</html>
